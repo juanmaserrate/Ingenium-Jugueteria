@@ -65,7 +65,7 @@ export function repairStop() {
 // categoryByItem / titleByItem (solo 'recategorize'): categoría y título elegidos a mano POR
 // PUBLICACIÓN. Sirve para las que no están en una categoría genérica pero cuyo título nuevo, más
 // descriptivo, Mercado Libre lo clasifica en otro rubro: se cambian categoría y título juntos.
-export async function startRepair(input: { action: RepairAction; dryRun?: boolean; limit?: number | null; itemIds?: string[]; categoryByProduct?: Record<string, string>; titleByProduct?: Record<string, string>; attrsByProduct?: Record<string, Array<{ id: string; value_name: string }>>; categoryByItem?: Record<string, string>; titleByItem?: Record<string, string> }) {
+export async function startRepair(input: { action: RepairAction; dryRun?: boolean; limit?: number | null; itemIds?: string[]; categoryByProduct?: Record<string, string>; titleByProduct?: Record<string, string>; attrsByProduct?: Record<string, Array<{ id: string; value_name: string }>>; categoryByItem?: Record<string, string>; titleByItem?: Record<string, string>; attrsByItem?: Record<string, Array<{ id: string; value_name: string }>> }) {
   if (job?.status === 'running') return { started: false, reason: 'Ya hay un arreglo corriendo' };
   const mass = await massStatus();
   if (mass.job?.status === 'running') return { started: false, reason: 'Hay una publicación masiva corriendo' };
@@ -87,7 +87,7 @@ export async function startRepair(input: { action: RepairAction; dryRun?: boolea
   };
   stopRequested = false;
   const mine = job;
-  const extras = { titles: input.titleByProduct ?? {}, attrs: input.attrsByProduct ?? {}, catByItem: byItem ?? {}, titleByItem: input.titleByItem ?? {} };
+  const extras = { titles: input.titleByProduct ?? {}, attrs: input.attrsByProduct ?? {}, catByItem: byItem ?? {}, titleByItem: input.titleByItem ?? {}, attrsByItem: input.attrsByItem ?? {} };
   void run(mine, targets, overrides, extras).catch(async (err) => {
     mine.status = 'error'; mine.finishedAt = new Date().toISOString(); mine.message = String(err?.message ?? 'error');
     await save(mine);
@@ -103,16 +103,17 @@ type Ctx = {
   attrs: Record<string, Array<{ id: string; value_name: string }>>;
   catByItem: Record<string, string>;
   titleByItem: Record<string, string>;
+  attrsByItem: Record<string, Array<{ id: string; value_name: string }>>;
   catPath: (id: string) => Promise<string>;
   catAttrs: (id: string) => Promise<any[]>;
 };
 
-async function run(j: RepairJob, targets: AuditRow[], overrides: Record<string, string> | null, extras: { titles: Record<string, string>; attrs: Record<string, Array<{ id: string; value_name: string }>>; catByItem?: Record<string, string>; titleByItem?: Record<string, string> } = { titles: {}, attrs: {} }) {
+async function run(j: RepairJob, targets: AuditRow[], overrides: Record<string, string> | null, extras: { titles: Record<string, string>; attrs: Record<string, Array<{ id: string; value_name: string }>>; catByItem?: Record<string, string>; titleByItem?: Record<string, string>; attrsByItem?: Record<string, Array<{ id: string; value_name: string }>> } = { titles: {}, attrs: {} }) {
   const ml = await requireMlClient();
   const paths = new Map<string, string>();
   const schemas = new Map<string, any[]>();
   const ctx: Ctx = {
-    ml, holder: { ctx: null }, overrides, titles: extras.titles, attrs: extras.attrs, catByItem: extras.catByItem ?? {}, titleByItem: extras.titleByItem ?? {},
+    ml, holder: { ctx: null }, overrides, titles: extras.titles, attrs: extras.attrs, catByItem: extras.catByItem ?? {}, titleByItem: extras.titleByItem ?? {}, attrsByItem: extras.attrsByItem ?? {},
     catPath: async (id) => {
       if (!paths.has(id)) {
         try { const c: any = await ml.getCategory(id); paths.set(id, (Array.isArray(c?.path_from_root) ? c.path_from_root.map((x: any) => x.name).join(' > ') : c?.name) || id); }
@@ -250,7 +251,10 @@ async function recategorize(ctx: Ctx, r: AuditRow, dryRun: boolean): Promise<Rep
   // Datos obligatorios de la categoría nueva que la publicación todavía no tiene.
   const newTitle = ctx.titleByItem[r.itemId] ? String(ctx.titleByItem[r.itemId]).slice(0, 60) : null;
   const title = String(newTitle || it.family_name || it.title || product.name).slice(0, 60);
-  const need = missingForCategory(await ctx.catAttrs(info.categoryId), it.attributes, { title, brand: product.brand?.name ?? null });
+  // Datos de la categoría nueva cargados a mano para esta publicación (cuentan como presentes).
+  const given = ctx.attrsByItem[r.itemId] ?? [];
+  const need = missingForCategory(await ctx.catAttrs(info.categoryId), [...(Array.isArray(it.attributes) ? it.attributes : []).filter((a: any) => !given.some((g) => g.id === a?.id)), ...given], { title, brand: product.brand?.name ?? null });
+  need.fill = [...given, ...need.fill];
   if (need.blocking.length) return { ...base(r), result: 'skipped', detail: `La categoría nueva pide datos que no tenemos: ${need.blocking.join(', ')}`, from, to };
   if (dryRun) return { ...base(r), result: 'preview', detail: need.fill.length ? `Se completaría: ${need.fill.map((a) => a.id).join(', ')}` : 'Cambio directo', from, to, link: it?.permalink ?? null };
 
@@ -258,8 +262,11 @@ async function recategorize(ctx: Ctx, r: AuditRow, dryRun: boolean): Promise<Rep
   // Título nuevo (si se pidió): después de la categoría, para que queden coherentes.
   let titleNote = '';
   if (newTitle && newTitle !== String(it.family_name || it.title || '')) {
+    const setTitle = async () => { if (it.family_name) await ctx.ml.setFamilyName(r.itemId, newTitle); else await ctx.ml.updateItem(r.itemId, { title: newTitle }); };
     try {
-      if (it.family_name) await ctx.ml.setFamilyName(r.itemId, newTitle); else await ctx.ml.updateItem(r.itemId, { title: newTitle });
+      await sleep(800); // ML todavía está guardando el cambio de categoría (si no, responde 409)
+      try { await setTitle(); }
+      catch (err: any) { if (Number(err?.response?.status) !== 409) throw err; await sleep(2000); await setTitle(); }
       titleNote = ' · título nuevo';
     } catch (err: any) { titleNote = ` · título sin cambiar (${mlErrorText(err).slice(0, 100)})`; }
   }
