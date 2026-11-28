@@ -15,6 +15,7 @@ import { openModal, confirmModal } from '../components/modal.js';
 import { toast } from '../core/notifications.js';
 import { activeBranchId, currentSession } from '../core/auth.js';
 import { on, EV } from '../core/events.js';
+import { payLogoHtml } from '../components/pay-logos.js';
 
 // Candado anti doble-submit: evita que un doble click / F9 repetido dispare
 // dos veces la confirmación de la MISMA venta (que crearía 2 ventas y doble
@@ -586,6 +587,7 @@ function renderSide(root, totals) {
     sale.payments.push({ method_id: '', amount: round2(Math.max(0, pending)) });
     persistDraft(); renderCart(root);
   });
+  wireMethodPickers(side);
   side.querySelectorAll('[data-pay-method]').forEach(s => s.addEventListener('change', (ev) => { const i = Number(s.dataset.payMethod); sale.payments[i].method_id = ev.target.value; persistDraft(); renderCart(root); }));
   side.querySelectorAll('[data-pay-amount]').forEach(inp => inp.addEventListener('change', (ev) => { const i = Number(inp.dataset.payAmount); sale.payments[i].amount = Math.max(0, Number(ev.target.value) || 0); persistDraft(); renderCart(root); }));
   side.querySelectorAll('[data-pay-remove]').forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.payRemove); sale.payments.splice(i, 1); persistDraft(); renderCart(root); }));
@@ -697,8 +699,15 @@ async function openCobroModal(root) {
         </div>
         <div>
           <div class="text-xs font-bold text-[#7d6c5c] uppercase mb-1">Pago rápido (un solo medio)</div>
-          <div class="flex flex-wrap gap-2">
-            ${(state.paymentMethods || []).map(m => `<button type="button" data-quick="${m.id}" class="ing-btn-secondary text-sm !py-1.5 !px-3">${escapeHtml(m.name)}</button>`).join('')}
+          <div class="grid grid-cols-3 gap-2">
+            ${(state.paymentMethods || []).map(m => {
+              const only = sale.payments.filter(p => p.method_id !== 'credit_note' && p.method_id !== 'sena');
+              const on = only.length === 1 && only[0].method_id === m.id;
+              return `<button type="button" data-quick="${escapeHtml(m.id)}" title="${escapeHtml(m.name)}" class="flex flex-col items-center gap-1 p-2 rounded-xl border-2 transition-all hover:border-[#d82f1e] hover:bg-[#fff8f4] dark:hover:bg-[#2a2018] ${on ? 'border-[#d82f1e] bg-[#fff1e6] dark:bg-[#2a2018]' : 'border-[#f5dfca] dark:border-[#3a2e24]'}">
+                ${payLogoHtml(m, { size: 34, w: 64, rounded: 8 })}
+                <span class="text-[11px] font-bold leading-tight text-center text-[#241a0d] dark:text-[#fff1e6] line-clamp-2">${escapeHtml(m.name)}</span>
+              </button>`;
+            }).join('')}
           </div>
         </div>
         <div>
@@ -732,6 +741,7 @@ async function openCobroModal(root) {
     onOpen: (el, close) => {
       const redraw = () => { el.querySelector('#cobro-body').innerHTML = bodyHTML(); wire(); };
       const wire = () => {
+        wireMethodPickers(el.querySelector('#cobro-body'));
         el.querySelector('[data-sena-refund]')?.addEventListener('change', (ev) => {
           sale.sena_refund_method = ev.target.value; persistDraft(); redraw();
         });
@@ -774,6 +784,58 @@ async function openCobroModal(root) {
   renderCart(root);
 }
 
+// Selector de forma de pago CON LOGOS (un <select> no puede mostrar imágenes). Por debajo
+// mantiene un <select data-pay-method> oculto: al elegir se le cambia el valor y se dispara
+// 'change', así el resto del código (renderCart / modal de cobro) sigue igual.
+function methodPickerHtml(p, i) {
+  const methods = state.paymentMethods || [];
+  const cur = methods.find(m => m.id === p.method_id) || null;
+  const label = (m) => `${escapeHtml(m.name)}${m.surcharge_pct ? ` <span class="text-[10px] text-orange-700">(+${m.surcharge_pct}%)</span>` : ''}`;
+  return `
+    <div class="relative flex-1 min-w-0" data-pm-wrap>
+      <select data-pay-method="${i}" class="hidden">
+        <option value="" ${!p.method_id ? 'selected' : ''}></option>
+        ${methods.map(m => `<option value="${escapeHtml(m.id)}" ${p.method_id === m.id ? 'selected' : ''}></option>`).join('')}
+      </select>
+      <button type="button" data-pm-toggle class="ing-input w-full flex items-center gap-2 text-left !py-1.5 ${cur ? '' : '!border-[#d82f1e]'}">
+        ${cur ? `${payLogoHtml(cur, { size: 26, w: 44, rounded: 6 })}<span class="flex-1 truncate font-bold text-sm">${label(cur)}</span>`
+              : `<span class="material-symbols-outlined text-[#d82f1e]">touch_app</span><span class="flex-1 text-sm text-[#7d6c5c]">Elegí la forma de pago</span>`}
+        <span class="material-symbols-outlined text-base text-[#7d6c5c]">expand_more</span>
+      </button>
+      <div data-pm-panel class="hidden absolute left-0 right-0 top-full mt-1 z-50 bg-white dark:bg-[#1f1712] border border-[#f5dfca] rounded-xl shadow-xl p-1.5 grid grid-cols-2 gap-1 max-h-72 overflow-y-auto">
+        ${methods.map(m => `
+          <button type="button" data-pm-pick="${escapeHtml(m.id)}" class="flex items-center gap-2 p-1.5 rounded-lg text-left hover:bg-[#fff1e6] dark:hover:bg-[#2a2018] ${p.method_id === m.id ? 'bg-[#fff1e6] ring-2 ring-[#d82f1e]' : ''}">
+            ${payLogoHtml(m, { size: 30, w: 50, rounded: 7 })}
+            <span class="text-xs font-bold leading-tight min-w-0">${label(m)}</span>
+          </button>`).join('')}
+      </div>
+    </div>`;
+}
+
+// Abre/cierra los selectores con logo y aplica la elección. Se llama después de cada render.
+function wireMethodPickers(scope) {
+  const closeAll = (except) => scope.querySelectorAll('[data-pm-panel]').forEach(pn => { if (pn !== except) pn.classList.add('hidden'); });
+  scope.querySelectorAll('[data-pm-wrap]').forEach(w => {
+    const panel = w.querySelector('[data-pm-panel]');
+    w.querySelector('[data-pm-toggle]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeAll(panel);
+      panel.classList.toggle('hidden');
+    });
+    w.querySelectorAll('[data-pm-pick]').forEach(b => b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const sel = w.querySelector('select[data-pay-method]');
+      sel.value = b.dataset.pmPick;
+      panel.classList.add('hidden');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }));
+  });
+  if (!scope.dataset.pmOutside) {
+    scope.dataset.pmOutside = '1';
+    scope.addEventListener('click', (ev) => { if (!ev.target.closest('[data-pm-wrap]')) closeAll(null); });
+  }
+}
+
 function payRow(p, i) {
   // Pago con VALE (nota de crédito): medio fijo, monto no editable.
   if (p.method_id === 'credit_note') {
@@ -804,10 +866,7 @@ function payRow(p, i) {
   return `
     <div class="space-y-1">
       <div class="flex gap-2 items-center">
-        <select data-pay-method="${i}" class="ing-input flex-1">
-          <option value="" disabled ${!p.method_id ? 'selected' : ''}>— Forma de pago —</option>
-          ${(state.paymentMethods || []).map(m => `<option value="${m.id}" ${p.method_id === m.id ? 'selected' : ''}>${escapeHtml(m.name)}${m.surcharge_pct ? ` (+${m.surcharge_pct}%)` : ''}</option>`).join('')}
-        </select>
+        ${methodPickerHtml(p, i)}
         <input data-pay-amount="${i}" type="number" step="0.01" min="0" value="${p.amount || 0}" class="ing-input w-28 text-right font-bold" />
         <button data-pay-remove="${i}" class="w-8 h-8 rounded-md text-[#7d6c5c] hover:bg-red-50 hover:text-red-600 flex items-center justify-center">
           <span class="material-symbols-outlined text-base">close</span>

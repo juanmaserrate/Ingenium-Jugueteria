@@ -13,6 +13,7 @@ import * as Kv from '../repos/kv.js';
 import { money } from '../core/format.js';
 import { exportBackup, importBackup, markBackupNow, checkBackupReminder } from '../core/backup.js';
 import { verifyChain } from '../core/audit.js';
+import { PAY_LOGOS, logoTileHtml, logoKeyOf, payLogoHtml, resizeLogo } from '../components/pay-logos.js';
 
 const state = { tab: 'company' };
 
@@ -317,7 +318,7 @@ async function renderPayments(container) {
         return `
         <details class="ing-card overflow-hidden" ${state.openMethod === m.id ? 'open' : ''}>
           <summary class="flex items-center gap-3 p-3 cursor-pointer select-none list-none">
-            <span class="material-symbols-outlined text-[#d82f1e]">${esc(m.icon || 'payments')}</span>
+            ${payLogoHtml(m, { size: 40, w: 64 })}
             <div class="flex-1 min-w-0">
               <div class="font-bold text-[#241a0d]">${esc(m.name)}</div>
               <div class="text-xs text-[#7d6c5c]">${costSummary(m) || 'sin costo configurado'}${prs.length ? ` · ${prs.length} promo(s)` : ''}</div>
@@ -417,7 +418,20 @@ async function editMethod(container, methods, index) {
         <div><label class="text-xs font-bold text-[#7d6c5c] uppercase">Nombre visible</label><input id="pm-name" value="${esc(m.name)}" class="ing-input w-full mt-1" placeholder="ej: Crédito Galicia" /></div>
         <div><label class="text-xs font-bold text-[#7d6c5c] uppercase">Tipo</label><select id="pm-card" class="ing-input w-full mt-1">${CARDS.map(([v, t]) => `<option value="${v}" ${m.card_type === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
         ${isNew ? `<div><label class="text-xs font-bold text-[#7d6c5c] uppercase">ID (interno)</label><input id="pm-id" value="" class="ing-input w-full mt-1" placeholder="auto" /></div>` : ''}
-        <div><label class="text-xs font-bold text-[#7d6c5c] uppercase">Ícono (Material Symbols)</label><input id="pm-icon" value="${esc(m.icon)}" class="ing-input w-full mt-1" /></div>
+        <div class="col-span-2">
+          <label class="text-xs font-bold text-[#7d6c5c] uppercase">Logo (se ve en el POS al cobrar)</label>
+          <div class="flex items-center gap-3 mt-1">
+            <div id="pm-logo-prev"></div>
+            <div class="flex flex-col gap-1 text-xs">
+              <label class="ing-btn-secondary !py-1 !px-3 cursor-pointer inline-flex items-center gap-1 w-fit"><span class="material-symbols-outlined text-sm">upload</span> Subir imagen del logo<input id="pm-logo-file" type="file" accept="image/*" class="hidden" /></label>
+              <button type="button" id="pm-logo-clear" class="text-[#7d6c5c] hover:text-red-600 text-left w-fit">Quitar imagen subida</button>
+            </div>
+          </div>
+          <div class="text-[11px] text-[#7d6c5c] mt-2 mb-1">O elegí uno de la lista:</div>
+          <div id="pm-logo-grid" class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-1 bg-[#fff8f4] rounded-lg">
+            ${Object.keys(PAY_LOGOS).map(k => `<button type="button" data-logo="${k}" title="${esc(PAY_LOGOS[k].label)}" class="rounded-lg p-0.5 border-2 border-transparent hover:border-[#f5dfca]">${logoTileHtml(k, { size: 30, w: 56, rounded: 7 })}</button>`).join('')}
+          </div>
+        </div>
         <div><label class="text-xs font-bold text-[#7d6c5c] uppercase">Recargo % al cliente</label><input id="pm-sur" type="number" step="0.01" value="${m.surcharge_pct || 0}" class="ing-input w-full mt-1" /></div>
         <label class="flex items-center gap-2 mt-5"><input id="pm-ac" type="checkbox" ${m.affects_cash ? 'checked' : ''} /> <span class="text-sm">Afecta caja (entra al efvo disponible)</span></label>
 
@@ -435,6 +449,29 @@ async function editMethod(container, methods, index) {
     `,
     footerHTML: `<button class="ing-btn-secondary" data-act="cancel">Cancelar</button><button class="ing-btn-primary" data-act="ok">${isNew ? 'Crear' : 'Guardar'}</button>`,
     onOpen: (el, close) => {
+      // Logo: clave del catálogo (logo) y/o imagen subida (logo_img, manda sobre la clave).
+      const lg = { logo: m.logo || null, logo_img: m.logo_img || null };
+      const paintLogo = () => {
+        const name = el.querySelector('#pm-name').value.trim() || m.name;
+        const preview = { ...m, name, card_type: el.querySelector('#pm-card').value, ...lg };
+        el.querySelector('#pm-logo-prev').innerHTML = payLogoHtml(preview, { size: 56, w: 92, rounded: 12 });
+        const cur = lg.logo_img ? null : logoKeyOf(preview);
+        el.querySelectorAll('[data-logo]').forEach(b => b.classList.toggle('!border-[#d82f1e]', b.dataset.logo === cur));
+        el.querySelector('#pm-logo-clear').style.display = lg.logo_img ? '' : 'none';
+      };
+      el.querySelectorAll('[data-logo]').forEach(b => b.addEventListener('click', () => { lg.logo = b.dataset.logo; lg.logo_img = null; paintLogo(); }));
+      el.querySelector('#pm-logo-clear').addEventListener('click', () => { lg.logo_img = null; paintLogo(); });
+      el.querySelector('#pm-logo-file').addEventListener('change', async (ev) => {
+        const f = ev.target.files?.[0];
+        if (!f) return;
+        try { lg.logo_img = await resizeLogo(f); paintLogo(); }
+        catch (e) { toast(e?.message || 'No se pudo cargar la imagen', 'error'); }
+        ev.target.value = '';
+      });
+      // Sin logo elegido, el automático sigue al nombre y al tipo mientras se escriben.
+      el.querySelector('#pm-name').addEventListener('input', paintLogo);
+      el.querySelector('#pm-card').addEventListener('change', paintLogo);
+      paintLogo();
       el.querySelector('#pm-online').addEventListener('change', (ev) => { el.querySelector('#pm-tn-wrap').style.display = ev.target.checked ? '' : 'none'; });
       el.querySelector('[data-act="cancel"]').addEventListener('click', () => close(false));
       el.querySelector('[data-act="ok"]').addEventListener('click', async () => {
@@ -443,7 +480,7 @@ async function editMethod(container, methods, index) {
         const online = el.querySelector('#pm-online').checked;
         const updated = {
           id: isNew ? (el.querySelector('#pm-id').value.trim() || newId('pm')) : m.id,
-          name, icon: el.querySelector('#pm-icon').value.trim() || 'payments',
+          name, icon: m.icon || 'payments', logo: lg.logo, logo_img: lg.logo_img,
           card_type: el.querySelector('#pm-card').value, kind: online ? 'online' : 'local',
           surcharge_pct: num('#pm-sur'), affects_cash: el.querySelector('#pm-ac').checked,
           commission_pct: num('#pm-com'), fin3: num('#pm-f3'), fin6: num('#pm-f6'), fin12: num('#pm-f12'),
