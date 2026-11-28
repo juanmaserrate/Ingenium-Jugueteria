@@ -109,6 +109,41 @@ test('catalogo ML: datos faltantes se completan con los de la ficha; categoria d
   assert.equal(m.has('MLA-DOLLS'), false);
 });
 
+test('catalogo ML: caracteristicas que faltan se copian de la ficha sin pisar ni inventar', async () => {
+  const { attrsFromFicha } = await import('../src/mercadolibre/catalogPure.js');
+  const schema = [
+    { id: 'BRAND', name: 'Marca', value_type: 'string' },
+    { id: 'LANGUAGE', name: 'Idioma', value_type: 'list', values: [{ id: '313886', name: 'Español' }, { id: '313885', name: 'Inglés' }] },
+    { id: 'BOOK_COVER', name: 'Tapa', value_type: 'list', values: [{ id: '1', name: 'Blanda' }, { id: '2', name: 'Dura' }] },
+    { id: 'PAGES_NUMBER', name: 'Páginas', value_type: 'number' },
+    { id: 'GTIN', name: 'Código universal', value_type: 'string' },
+    { id: 'PACKAGE_WEIGHT', name: 'Peso del paquete', value_type: 'number_unit' },
+    { id: 'ITEM_CONDITION', name: 'Condición', value_type: 'list', values: [{ id: '2230284', name: 'Nuevo' }] },
+    { id: 'LINE', name: 'Línea', value_type: 'string', tags: { read_only: true } },
+    { id: 'WITH_INDEX', name: 'Con índice', value_type: 'boolean', values: [{ id: '242085', name: 'Sí' }, { id: '242084', name: 'No' }] },
+  ];
+  const item = [{ id: 'BRAND', value_name: 'Guadal' }, { id: 'PAGES_NUMBER', value_name: null }];
+  const ficha = [
+    { id: 'BRAND', value_name: 'Otra marca' },                       // ya cargado: no se pisa
+    { id: 'LANGUAGE', value_id: '313886', value_name: 'Español' },   // lista: va con su id
+    { id: 'BOOK_COVER', value_name: 'Cartoné' },                     // valor que la lista no admite: no va
+    { id: 'PAGES_NUMBER', value_name: '320' },                       // vacío en la publicación: se completa
+    { id: 'GTIN', value_name: '9789878200001' },                     // el código no se copia
+    { id: 'PACKAGE_WEIGHT', value_name: '350 g' },                   // logística: no
+    { id: 'ITEM_CONDITION', value_name: 'Nuevo' },
+    { id: 'LINE', value_name: 'Clásicos' },                          // solo lectura: no
+    { id: 'WITH_INDEX', value_name: 'no' },                          // sí/no: se normaliza al valor de la lista
+    { id: 'NOT_IN_CATEGORY', value_name: 'x' },                      // la categoría no lo admite
+  ];
+  assert.deepEqual(attrsFromFicha(schema, item, ficha), [
+    { id: 'LANGUAGE', value_id: '313886', value_name: 'Español' },
+    { id: 'PAGES_NUMBER', value_name: '320' },
+    { id: 'WITH_INDEX', value_id: '242084', value_name: 'No' },
+  ]);
+  assert.deepEqual(attrsFromFicha(schema, ficha, ficha), []);
+  assert.deepEqual(attrsFromFicha(null, item, ficha), []);
+});
+
 test('categorias genericas: "Otros" no se usa para publicar', async () => {
   const { isGenericCategory, pickPrediction, summarizeAudit } = await import('../src/mercadolibre/massPure.js');
   assert.equal(isGenericCategory('Juegos y Juguetes > Otros'), true);

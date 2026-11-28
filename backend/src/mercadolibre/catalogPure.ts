@@ -124,3 +124,36 @@ export function categoryByDomain(pairs: Array<{ domainId: string | null; categor
   for (const [d, m] of tally) out.set(d, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]);
   return out;
 }
+
+// Características que la ficha de catálogo tiene y a la publicación le faltan: se copian tal
+// cual (mismo producto → mismos datos). Solo las que la categoría de la publicación admite, que
+// no sean de solo lectura ni de logística/impuestos/garantía, y nunca se pisa un dato ya cargado.
+const FICHA_SKIP = /(^GTIN$|^EAN$|^UPC$|^MPN$|SELLER_|ITEM_CONDITION|PACKAGE|SHIPMENT|WARRANTY|VALUE_ADDED_TAX|IMPORT_DUTY|^IS_HIGHLIGHT|^IS_TOM|EMPTY_GTIN_REASON|PRODUCT_DATA_SOURCE|EXCLUSIVE_CHANNEL|^SALE_FORMAT$|^UNITS_PER_PACK$)/;
+export function attrsFromFicha(
+  schema: any[] | null | undefined,
+  itemAttrs: any[] | null | undefined,
+  productAttrs: any[] | null | undefined,
+): Array<{ id: string; value_id?: string; value_name: string }> {
+  const filled = (a: any) => (a?.value_name != null && String(a.value_name).trim() !== '') || (Array.isArray(a?.values) && a.values.some((v: any) => v?.name != null && String(v.name).trim() !== ''));
+  const have = new Set<string>();
+  for (const a of itemAttrs || []) if (a?.id && filled(a)) have.add(String(a.id));
+  const byId = new Map<string, any>();
+  for (const a of productAttrs || []) if (a?.id && a.value_name != null && String(a.value_name).trim() !== '') byId.set(String(a.id), a);
+  const norm = (x: any) => String(x ?? '').trim().toLowerCase();
+  const out: Array<{ id: string; value_id?: string; value_name: string }> = [];
+  for (const a of schema || []) {
+    const id = String(a?.id || '');
+    if (!id || have.has(id) || FICHA_SKIP.test(id)) continue;
+    const tags = a?.tags || {};
+    if (tags.read_only || tags.fixed || tags.hidden || tags.inferred) continue;
+    const src = byId.get(id);
+    if (!src) continue;
+    const name = String(src.value_name).trim();
+    const values: any[] = Array.isArray(a?.values) ? a.values : [];
+    const hit = values.find((v) => (src.value_id && String(v?.id) === String(src.value_id)) || norm(v?.name) === norm(name));
+    // Dato de lista cerrada (o sí/no): solo si el valor de la ficha es uno de los permitidos.
+    if ((a?.value_type === 'list' || a?.value_type === 'boolean') && values.length && !hit) continue;
+    out.push(hit ? { id, value_id: String(hit.id), value_name: String(hit.name) } : { id, value_name: name });
+  }
+  return out;
+}

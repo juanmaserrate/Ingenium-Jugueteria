@@ -514,6 +514,12 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return startCatalogMove(b);
     });
     r.get('/ml-catalog/rows', adminOnly, async (req) => catalogRows((req.query as any).state));
+    // Completar las características de las que están en catálogo con los datos de su ficha.
+    r.post('/ml-catalog/attrs', adminOnly, async (req) => {
+      const b = z.object({ dryRun: z.boolean().optional(), limit: z.number().int().positive().max(5000).nullable().optional(), itemIds: z.array(z.string().regex(/^MLA\d+$/)).max(5000).optional() }).parse(req.body ?? {});
+      const { startCatalogAttrs } = await import('../mercadolibre/catalog.js');
+      return startCatalogAttrs(b);
+    });
     r.post('/ml-catalog/optin', adminOnly, async (req) => {
       const b = z.object({ limit: z.number().int().positive().max(5000).nullable().optional(), itemIds: z.array(z.string().max(30)).max(5000).optional(), matched: z.boolean().optional(), pairs: z.record(z.string().regex(/^ML[A-Z]\d+$/), z.string().regex(/^ML[A-Z]\d+$/)).optional() }).parse(req.body ?? {});
       return startCatalogOptin(b);
@@ -570,7 +576,9 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
           const it: any = await ml.getItem(x.itemId);
           const body: any = {};
           // En las publicaciones con family_name (modelo nuevo de ML) el título sale de ahí.
-          if (x.title && x.title !== it.title) { if (it.family_name) body.family_name = x.title; else body.title = x.title; }
+          // (se cambia por su recurso propio; PUT /items lo rechaza).
+          let famChanged = false;
+          if (x.title && x.title !== it.title) { if (it.family_name) { if (x.title !== it.family_name) { await ml.setFamilyName(x.itemId, x.title); famChanged = true; } } else body.title = x.title; }
           const pics: any[] = Array.isArray(it.pictures) ? it.pictures : [];
           if (pics.length && (x.coverIndex != null || x.dropIndexes?.length)) {
             const drop = new Set(x.dropIndexes ?? []);
@@ -580,10 +588,10 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
             body.pictures = order.map((o) => ({ id: o.p.id }));
           }
           if (x.attributes?.length) body.attributes = x.attributes;
-          if (!Object.keys(body).length) { out.push({ itemId: x.itemId, ok: true, detail: 'Sin cambios' }); continue; }
-          await ml.updateItem(x.itemId, body);
+          if (!Object.keys(body).length && !famChanged) { out.push({ itemId: x.itemId, ok: true, detail: 'Sin cambios' }); continue; }
+          if (Object.keys(body).length) await ml.updateItem(x.itemId, body);
           const after: any = await ml.getItem(x.itemId).catch(() => null);
-          out.push({ itemId: x.itemId, ok: true, detail: `Cambiado: ${Object.keys(body).join(', ')}`, status: after?.status ?? null, sub: after?.sub_status ?? null, title: after?.title ?? null });
+          out.push({ itemId: x.itemId, ok: true, detail: `Cambiado: ${[...(famChanged ? ['título'] : []), ...Object.keys(body)].join(', ')}`, status: after?.status ?? null, sub: after?.sub_status ?? null, title: after?.title ?? null });
         } catch (err: any) {
           out.push({ itemId: x.itemId, ok: false, detail: mlErrorText(err).slice(0, 300) });
         }

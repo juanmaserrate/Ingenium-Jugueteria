@@ -96,6 +96,9 @@ export class MlClient {
   // --- Items (publicaciones) ---
   getItem(itemId: string) { return this.req({ method: 'get', url: `/items/${itemId}` }); }
   updateItem(itemId: string, data: any) { return this.req({ method: 'put', url: `/items/${itemId}`, data }); }
+  // Publicaciones del modelo nuevo (con family_name): el título sale de ahí y se cambia por este
+  // recurso propio (PUT /items/{id} lo rechaza). ML solo lo permite si no tuvo ventas.
+  setFamilyName(itemId: string, familyName: string) { return this.req({ method: 'put', url: `/items/${itemId}/family_name`, data: { family_name: familyName } }); }
   createItem(data: any) { return this.req({ method: 'post', url: '/items', data }); }
   // Actualiza UNA variación sin tocar las demás (PUT /items/{id} con `variations` parcial
   // BORRA las variaciones que no se mandan; este endpoint no).

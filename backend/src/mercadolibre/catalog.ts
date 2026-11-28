@@ -1,6 +1,6 @@
 import { prisma } from '../db.js';
 import { requireMlClient } from './client.js';
-import { summarizeCatalog, catalogStateOf, pickCatalogProduct, pickCategoryForDomain, fillFromCatalogProduct, categoryByDomain, type CatalogRow } from './catalogPure.js';
+import { summarizeCatalog, catalogStateOf, pickCatalogProduct, pickCategoryForDomain, fillFromCatalogProduct, categoryByDomain, attrsFromFicha, type CatalogRow } from './catalogPure.js';
 import { auditRows } from './audit.js';
 import { missingForCategory } from './repairPure.js';
 import { isGenericCategory } from './massPure.js';
@@ -21,7 +21,7 @@ const PAUSE_MS = 250;
 const MAX_CONSECUTIVE_FAILS = 15;
 
 type CatalogJob = {
-  kind: 'scan' | 'optin' | 'match' | 'move';
+  kind: 'scan' | 'optin' | 'match' | 'move' | 'attrs';
   status: 'running' | 'done' | 'stopped' | 'error';
   startedAt: string; finishedAt: string | null; message: string | null;
   total: number; done: number; ok: number; failed: number; skipped?: number; dryRun?: boolean;
@@ -422,6 +422,90 @@ async function runMove(j: CatalogJob, targets: CatalogRow[], pairs: Record<strin
     await sleep(PAUSE_MS);
   }
   j.summary = summarizeCatalog(j.rows);
+  if (j.status === 'running') j.status = 'done';
+  j.finishedAt = new Date().toISOString();
+  await save(j);
+}
+
+// --- 5) Completar las características de las publicaciones con las de su ficha de catálogo ---
+// Las publicaciones que ya compiten en catálogo tienen una ficha de Mercado Libre con los datos
+// del producto (idioma, tapa, edad, material…). Los que a la publicación le falten se copian de
+// ahí: mejora la calidad que mide ML sin tocar título, precio, fotos ni stock. dryRun no toca nada.
+export async function startCatalogAttrs(input: { dryRun?: boolean; limit?: number | null; itemIds?: string[] } = {}) {
+  if (job?.status === 'running') return { started: false, reason: 'Ya hay un proceso de catálogo corriendo' };
+  const prev = await load();
+  if (!prev?.rows?.length) return { started: false, reason: 'Primero hay que relevar el catálogo' };
+  const only = input.itemIds?.length ? new Set(input.itemIds) : null;
+  let targets = prev.rows.filter((r) => r.state === 'in_catalog' && r.status === 'active' && !r.isCatalogListing && (!only || only.has(r.itemId)));
+  if (input.limit && input.limit > 0) targets = targets.slice(0, Math.floor(input.limit));
+  if (!targets.length) return { started: false, reason: 'No hay publicaciones en catálogo para completar' };
+  job = { ...fresh('attrs', prev.rows), total: targets.length, skipped: 0, dryRun: !!input.dryRun };
+  stopRequested = false;
+  const mine = job;
+  void runAttrs(mine, targets, !!input.dryRun).catch(async (err) => {
+    mine.status = 'error'; mine.finishedAt = new Date().toISOString(); mine.message = String(err?.message ?? 'error');
+    await save(mine);
+  });
+  return { started: true, total: targets.length, dryRun: !!input.dryRun };
+}
+
+async function runAttrs(j: CatalogJob, targets: CatalogRow[], dryRun: boolean) {
+  const ml = await requireMlClient();
+  const schemas = new Map<string, any[]>();
+  const catAttrs = async (id: string) => {
+    if (!schemas.has(id)) { try { schemas.set(id, (await ml.getCategoryAttributes(id)) || []); } catch { schemas.set(id, []); } }
+    return schemas.get(id)!;
+  };
+  let consecutive = 0;
+  let hard = 0;
+  const push = (r: CatalogRow, result: 'ok' | 'failed' | 'skipped' | 'preview', detail: string) => {
+    j.results.push({ itemId: r.itemId, name: r.name, result, detail });
+    if (result === 'failed') { j.failed++; consecutive++; } else { consecutive = 0; hard = 0; if (result === 'skipped') j.skipped = (j.skipped || 0) + 1; else j.ok++; }
+  };
+  for (const r of targets) {
+    if (stopRequested) { j.status = 'stopped'; j.message = 'Frenado a mano. Se puede volver a lanzar: lo ya completado no se repite.'; break; }
+    try {
+      const it: any = await ml.getItem(r.itemId);
+      if (it?.status !== 'active') push(r, 'skipped', `Estado ${it?.status}: no se toca`);
+      else if (Array.isArray(it.variations) && it.variations.length) push(r, 'skipped', 'Tiene variaciones: no se completa sola');
+      else {
+        // La ficha: la de la propia publicación o, si no la trae, la de su publicación de catálogo.
+        let pid: string | null = it.catalog_product_id ? String(it.catalog_product_id) : (r.catalogProductId || r.matchProductId || null);
+        if (!pid) {
+          const twinId = (Array.isArray(it.item_relations) ? it.item_relations : []).map((x: any) => String(x?.id ?? '')).find(Boolean) || r.twinIds[0];
+          if (twinId) { const twin: any = await ml.getItem(twinId).catch(() => null); if (twin?.catalog_product_id) pid = String(twin.catalog_product_id); }
+        }
+        if (!pid) push(r, 'skipped', 'No encontré la ficha de catálogo');
+        else {
+          const prod: any = await ml.catalogProduct(pid);
+          const add = attrsFromFicha(await catAttrs(String(it.category_id)), it.attributes, prod?.attributes);
+          if (!add.length) push(r, 'skipped', 'Ya tiene todos los datos de la ficha');
+          else if (dryRun) push(r, 'preview', `Se completaría (${add.length}): ${add.map((a) => `${a.id}=${a.value_name}`).join(', ').slice(0, 400)}`);
+          else {
+            let applied = add.length;
+            try { await ml.updateItem(r.itemId, { attributes: add }); }
+            catch (err: any) {
+              // Si ML rechaza el conjunto por un dato, se prueba de a uno y queda lo que acepte.
+              if (Number(err?.response?.status) !== 400) throw err;
+              applied = 0;
+              for (const a of add) { try { await ml.updateItem(r.itemId, { attributes: [a] }); applied++; } catch { /* ese dato no entra */ } await sleep(120); }
+              if (!applied) throw err;
+            }
+            push(r, 'ok', `Completados ${applied} de ${add.length}: ${add.map((a) => a.id).join(', ').slice(0, 300)}`);
+          }
+        }
+      }
+    } catch (err: any) {
+      const status = Number(err?.response?.status);
+      if ([401, 403, 429].includes(status)) hard++;
+      push(r, 'failed', mlErrorText(err).slice(0, 200));
+    }
+    j.done++;
+    if (hard >= 3) { j.status = 'stopped'; j.message = 'Mercado Libre está rechazando por límite o permisos de la cuenta. Se frenó solo.'; break; }
+    if (consecutive >= MAX_CONSECUTIVE_FAILS) { j.status = 'stopped'; j.message = `Se frenó solo: ${MAX_CONSECUTIVE_FAILS} fallos seguidos. Revisá el detalle antes de seguir.`; break; }
+    if (j.done % 25 === 0 && !dryRun) await save(j);
+    await sleep(PAUSE_MS);
+  }
   if (j.status === 'running') j.status = 'done';
   j.finishedAt = new Date().toISOString();
   await save(j);
