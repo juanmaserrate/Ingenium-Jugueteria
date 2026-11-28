@@ -588,7 +588,8 @@ function renderSide(root, totals) {
     persistDraft(); renderCart(root);
   });
   wireMethodPickers(side);
-  side.querySelectorAll('[data-pay-method]').forEach(s => s.addEventListener('change', (ev) => { const i = Number(s.dataset.payMethod); sale.payments[i].method_id = ev.target.value; persistDraft(); renderCart(root); }));
+  side.querySelectorAll('[data-pay-method]').forEach(s => s.addEventListener('change', (ev) => { const i = Number(s.dataset.payMethod); sale.payments[i].method_id = ev.target.value; sale.payments[i].promo_id = null; sale.payments[i].promo_set = false; persistDraft(); renderCart(root); }));
+  wirePromoChips(side, sale, () => renderCart(root));
   side.querySelectorAll('[data-pay-amount]').forEach(inp => inp.addEventListener('change', (ev) => { const i = Number(inp.dataset.payAmount); sale.payments[i].amount = Math.max(0, Number(ev.target.value) || 0); persistDraft(); renderCart(root); }));
   side.querySelectorAll('[data-pay-remove]').forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.payRemove); sale.payments.splice(i, 1); persistDraft(); renderCart(root); }));
   side.querySelector('#pos-fill-cash').addEventListener('click', () => {
@@ -678,6 +679,10 @@ async function openCobroModal(root) {
   // Arrancar con una fila vacía (sin método) si no hay pagos cargados.
   if (!sale.payments.length) sale.payments = [{ method_id: '', amount: round2(totals.total) }];
 
+  // Pregunta de confirmación cuando se cobra con 2 o más medios (se muestra en el mismo modal).
+  let askMulti = false;
+  const regular = () => sale.payments.filter(p => !isFixedPay(p));
+
   const bodyHTML = () => {
     const senaLeft = allocateSenaPayments(sale, totals.total);
     const refundM = senaLeft > 0 ? senaRefundMethod(sale) : null;
@@ -685,7 +690,17 @@ async function openCobroModal(root) {
     const pending = round2(totals.total - paid);
     const exact = Math.abs(pending) <= 0.01;
     const allChosen = sale.payments.length > 0 && !sale.payments.some(p => !p.method_id);
-    const canConfirm = allChosen && exact;
+    const reg = regular();
+    const promoPending = reg.find(needsPromo) || null;
+    // Con varios medios, ninguno puede quedar en $0 (sería un pago vacío).
+    const zeroPay = reg.length > 1 ? reg.find(p => p.method_id && !(Number(p.amount) > 0)) : null;
+    const canConfirm = allChosen && exact && !promoPending && !zeroPay;
+    const nameOf = (p) => (state.paymentMethods || []).find(m => m.id === p.method_id)?.name || p.method_id;
+    const aviso = promoPending
+      ? `Elegí la promo de <b>${escapeHtml(nameOf(promoPending))}</b> (o "Sin promo") para poder cobrar.`
+      : zeroPay
+        ? `<b>${escapeHtml(nameOf(zeroPay))}</b> está en $0: poné cuánto se paga con ese medio o quitalo.`
+        : '';
     const estado = pending > 0.01
       ? `<span class="text-orange-600 font-bold">Falta ${money(pending)}</span>`
       : pending < -0.01
@@ -698,12 +713,12 @@ async function openCobroModal(root) {
           <span class="font-black text-2xl text-[#d82f1e]">${money(totals.total)}</span>
         </div>
         <div>
-          <div class="text-xs font-bold text-[#7d6c5c] uppercase mb-1">Pago rápido (un solo medio)</div>
+          <div class="text-xs font-bold text-[#7d6c5c] uppercase mb-1">Pago rápido <span class="normal-case font-normal">— tocá uno o más medios</span></div>
           <div class="grid grid-cols-3 gap-2">
             ${(state.paymentMethods || []).map(m => {
-              const only = sale.payments.filter(p => p.method_id !== 'credit_note' && p.method_id !== 'sena');
-              const on = only.length === 1 && only[0].method_id === m.id;
-              return `<button type="button" data-quick="${escapeHtml(m.id)}" title="${escapeHtml(m.name)}" class="flex flex-col items-center gap-1 p-2 rounded-xl border-2 transition-all hover:border-[#d82f1e] hover:bg-[#fff8f4] dark:hover:bg-[#2a2018] ${on ? 'border-[#d82f1e] bg-[#fff1e6] dark:bg-[#2a2018]' : 'border-[#f5dfca] dark:border-[#3a2e24]'}">
+              const on = reg.some(p => p.method_id === m.id);
+              return `<button type="button" data-quick="${escapeHtml(m.id)}" title="${escapeHtml(m.name)}" aria-pressed="${on}" class="relative flex flex-col items-center gap-1 p-2 rounded-xl border-2 transition-all hover:border-[#d82f1e] hover:bg-[#fff8f4] dark:hover:bg-[#2a2018] ${on ? 'border-[#d82f1e] bg-[#fff1e6] dark:bg-[#2a2018]' : 'border-[#f5dfca] dark:border-[#3a2e24]'}">
+                ${on ? '<span class="material-symbols-outlined absolute top-1 right-1 text-[16px] text-[#d82f1e]">check_circle</span>' : ''}
                 ${payLogoHtml(m, { size: 34, w: 64, rounded: 8 })}
                 <span class="text-[11px] font-bold leading-tight text-center text-[#241a0d] dark:text-[#fff1e6] line-clamp-2">${escapeHtml(m.name)}</span>
               </button>`;
@@ -717,6 +732,7 @@ async function openCobroModal(root) {
           </div>
           <div class="space-y-2">${sale.payments.map((p, i) => payRow(p, i)).join('')}</div>
           <div class="mt-2 text-sm flex justify-between"><span class="text-[#7d6c5c]">Pagado ${money(paid)}</span>${estado}</div>
+          ${reg.length === 2 ? `<div class="text-[11px] text-[#7d6c5c] mt-1">Escribí el monto de uno y el otro se completa solo.</div>` : ''}
         </div>
         ${senaLeft > 0 ? `
         <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-3">
@@ -727,9 +743,30 @@ async function openCobroModal(root) {
           </select>
           <div class="text-xs mt-1 font-bold ${refundM?.affects_cash ? 'text-[#d82f1e]' : 'text-[#7d6c5c]'}">${refundM?.affects_cash ? `Salen ${money(senaLeft)} de la caja.` : 'No impacta en la caja.'}</div>
         </div>` : ''}
+        ${aviso ? `<div class="text-xs bg-amber-50 dark:bg-[#3a2a12] border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 rounded-lg px-3 py-2 flex items-start gap-1.5"><span class="material-symbols-outlined text-sm leading-none mt-0.5">warning</span><span>${aviso}</span></div>` : ''}
+        ${askMulti && canConfirm ? `
+        <div class="rounded-xl border-2 border-[#d82f1e] p-3 space-y-2" data-multi-box>
+          <div class="font-black text-[#241a0d] dark:text-[#fff1e6]">¿Seguro que querés cobrar con ${reg.length} medios de pago?</div>
+          <div class="space-y-1">
+            ${sale.payments.map(p => {
+              const m = (state.paymentMethods || []).find(x => x.id === p.method_id);
+              const promo = p.promo_id ? findPromoById(p.promo_id) : null;
+              const label = p.method_id === 'credit_note' ? `Vale ${escapeHtml(p.code || '')}` : p.method_id === 'sena' ? `Seña #${p.sena_number}` : escapeHtml(m?.name || p.method_id);
+              return `<div class="flex items-center gap-2 text-sm">
+                ${m ? payLogoHtml(m, { size: 24, w: 40, rounded: 6 }) : ''}
+                <span class="flex-1 min-w-0"><b>${label}</b>${promo ? ` <span class="text-xs text-[#7d6c5c]">· ${escapeHtml(promo.name)}</span>` : ''}</span>
+                <span class="font-black">${money(p.amount || 0)}</span>
+              </div>`;
+            }).join('')}
+          </div>
+          <div class="flex gap-2 pt-1">
+            <button type="button" data-multi-no class="flex-1 ing-btn-secondary text-sm">No, revisar</button>
+            <button type="button" data-multi-yes class="flex-1 ing-btn-primary text-sm flex items-center justify-center gap-1"><span class="material-symbols-outlined text-base">check_circle</span> Sí, cobrar</button>
+          </div>
+        </div>` : `
         <button type="button" data-cobrar ${canConfirm ? '' : 'disabled'} class="w-full ing-btn-primary text-base py-3 flex items-center justify-center gap-2 ${canConfirm ? '' : 'opacity-50 cursor-not-allowed'}">
           <span class="material-symbols-outlined">check_circle</span> Cobrar y confirmar venta
-        </button>
+        </button>`}
       </div>`;
   };
 
@@ -739,42 +776,71 @@ async function openCobroModal(root) {
     bodyHTML: `<div id="cobro-body">${bodyHTML()}</div>`,
     footerHTML: `<button class="ing-btn-secondary" data-act="cancel">Cancelar</button>`,
     onOpen: (el, close) => {
-      const redraw = () => { el.querySelector('#cobro-body').innerHTML = bodyHTML(); wire(); };
+      // Cualquier cambio vuelve a pedir la confirmación de "varios medios" (keepAsk la conserva).
+      const redraw = (keepAsk = false) => { askMulti = keepAsk === true; el.querySelector('#cobro-body').innerHTML = bodyHTML(); wire(); };
+      const restFor = () => {
+        const fixedPaid = round2(sale.payments.filter(isFixedPay).reduce((s, p) => s + (Number(p.amount) || 0), 0));
+        return round2(Math.max(0, totals.total - fixedPaid));
+      };
       const wire = () => {
         wireMethodPickers(el.querySelector('#cobro-body'));
         el.querySelector('[data-sena-refund]')?.addEventListener('change', (ev) => {
           sale.sena_refund_method = ev.target.value; persistDraft(); redraw();
         });
         el.querySelectorAll('[data-quick]').forEach(b => b.addEventListener('click', () => {
-          // Preserva pagos fijos (vale/seña) y cubre el resto con el medio elegido.
-          const fixed = sale.payments.filter(p => p.method_id === 'credit_note' || p.method_id === 'sena');
-          const fixedPaid = round2(fixed.reduce((s, p) => s + (Number(p.amount) || 0), 0));
-          const rest = round2(Math.max(0, totals.total - fixedPaid));
-          sale.payments = [...fixed, ...(rest > 0 ? [{ method_id: b.dataset.quick, promo_id: null, amount: rest }] : [])];
+          // Selección múltiple: tocar un medio lo agrega; tocarlo de nuevo lo quita. Los pagos
+          // fijos (vale/seña) se conservan. El primero cubre todo lo que falta; al sumar otro
+          // se le pide el monto y el anterior se ajusta solo (ver data-pay-amount).
+          const id = b.dataset.quick;
+          const rest = restFor();
+          sale.payments = sale.payments.filter(p => isFixedPay(p) || p.method_id); // fuera filas vacías
+          let focusIdx = -1;
+          if (regular().some(p => p.method_id === id)) {
+            sale.payments = sale.payments.filter(p => isFixedPay(p) || p.method_id !== id);
+            const left = regular();
+            if (left.length === 1) left[0].amount = rest;
+          } else {
+            const paidReg = round2(regular().reduce((s, p) => s + (Number(p.amount) || 0), 0));
+            const had = regular().length;
+            sale.payments.push({ method_id: id, promo_id: null, promo_set: false, amount: round2(Math.max(0, rest - paidReg)) });
+            if (had >= 1) focusIdx = sale.payments.length - 1;
+          }
           persistDraft(); redraw();
+          if (focusIdx >= 0) { const inp = el.querySelector(`[data-pay-amount="${focusIdx}"]`); if (inp) { inp.focus(); inp.select(); } }
         }));
         el.querySelector('[data-add]')?.addEventListener('click', () => {
           const paid = round2((sale.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0));
-          sale.payments.push({ method_id: '', promo_id: null, amount: round2(Math.max(0, totals.total - paid)) });
+          sale.payments.push({ method_id: '', promo_id: null, promo_set: false, amount: round2(Math.max(0, totals.total - paid)) });
           persistDraft(); redraw();
         });
         el.querySelectorAll('[data-pay-method]').forEach(s => s.addEventListener('change', (ev) => {
           const i = Number(s.dataset.payMethod);
           sale.payments[i].method_id = ev.target.value;
           sale.payments[i].promo_id = null; // las promos dependen de la forma de pago elegida
+          sale.payments[i].promo_set = false;
           persistDraft(); redraw();
         }));
-        el.querySelectorAll('[data-pay-promo]').forEach(s => s.addEventListener('change', (ev) => {
-          const i = Number(s.dataset.payPromo);
-          sale.payments[i].promo_id = ev.target.value || null;
+        wirePromoChips(el.querySelector('#cobro-body'), sale, () => redraw());
+        el.querySelectorAll('[data-pay-amount]').forEach(inp => inp.addEventListener('change', (ev) => {
+          const p = sale.payments[Number(inp.dataset.payAmount)];
+          p.amount = Math.max(0, Number(ev.target.value) || 0);
+          // Con exactamente dos medios, el otro se completa con lo que falta.
+          const two = regular();
+          if (two.length === 2 && two.includes(p)) {
+            const other = two.find(x => x !== p);
+            other.amount = round2(Math.max(0, restFor() - p.amount));
+          }
           persistDraft(); redraw();
         }));
-        el.querySelectorAll('[data-pay-amount]').forEach(inp => inp.addEventListener('change', (ev) => { sale.payments[Number(inp.dataset.payAmount)].amount = Math.max(0, Number(ev.target.value) || 0); persistDraft(); redraw(); }));
         el.querySelectorAll('[data-pay-remove]').forEach(b => b.addEventListener('click', () => { sale.payments.splice(Number(b.dataset.payRemove), 1); persistDraft(); redraw(); }));
+        const cobrar = async () => { close(true); await confirmSale(root); };
         el.querySelector('[data-cobrar]')?.addEventListener('click', async () => {
-          close(true);
-          await confirmSale(root);
+          // Con 2 o más medios se pregunta antes de cobrar (evita un medio agregado sin querer).
+          if (regular().length >= 2) { redraw(true); el.querySelector('[data-multi-box]')?.scrollIntoView({ block: 'nearest' }); return; }
+          await cobrar();
         });
+        el.querySelector('[data-multi-no]')?.addEventListener('click', () => redraw());
+        el.querySelector('[data-multi-yes]')?.addEventListener('click', cobrar);
       };
       el.querySelector('[data-act="cancel"]').addEventListener('click', () => close(false));
       wire();
@@ -782,6 +848,41 @@ async function openCobroModal(root) {
   });
   // Al cerrar el modal (cobrar o cancelar) refrescamos el panel para reflejar los pagos.
   renderCart(root);
+}
+
+// Vale y seña son pagos "fijos": no se eligen del listado de medios ni llevan promo.
+const isFixedPay = (p) => p.method_id === 'credit_note' || p.method_id === 'sena';
+
+// El medio tiene promos cargadas y todavía no se eligió ninguna (ni "Sin promo"): el cobro
+// lo pregunta y no deja confirmar hasta que se elija (así la promo no se olvida).
+function needsPromo(p) {
+  return !!p.method_id && !isFixedPay(p) && !p.promo_id && !p.promo_set && promosForMethod(p.method_id).length > 0;
+}
+
+// Promos del medio como botones visibles (antes era un desplegable que pasaba desapercibido).
+function promoChipsHtml(p, i, promos) {
+  const pending = needsPromo(p);
+  const chip = (id, text, on) => `<button type="button" data-pay-promo="${i}" data-promo="${escapeHtml(id)}" class="px-2.5 py-1 rounded-full border-2 text-xs font-bold leading-tight text-left transition-all ${on ? 'bg-[#d82f1e] border-[#d82f1e] text-white' : 'border-[#f5dfca] dark:border-[#3a2e24] text-[#241a0d] dark:text-[#fff1e6] hover:border-[#d82f1e]'}">${text}</button>`;
+  const desc = (pr) => `${escapeHtml(pr.name)}${Number(pr.installments) > 1 ? ` · ${pr.installments} cuotas` : ''}${Number(pr.discount_pct) > 0 ? ` · ${pr.discount_pct}% desc` : ''}`;
+  return `
+      <div class="rounded-lg p-2 ${pending ? 'bg-amber-50 dark:bg-[#3a2a12] border border-amber-300 dark:border-amber-700' : 'bg-[#fff8f4] dark:bg-[#2a2018]'}">
+        <div class="text-[11px] font-bold uppercase ${pending ? 'text-amber-900 dark:text-amber-200' : 'text-[#7d6c5c]'}">¿Con qué promo se paga?${pending ? ' Elegí una' : ''}</div>
+        <div class="flex flex-wrap gap-1.5 mt-1.5">
+          ${chip('', 'Sin promo', !p.promo_id && !!p.promo_set)}
+          ${promos.map(pr => chip(pr.id, desc(pr), p.promo_id === pr.id)).join('')}
+        </div>
+      </div>`;
+}
+
+// Botones de promo de cada pago (payRow). `after` vuelve a dibujar (panel o modal de cobro).
+function wirePromoChips(scope, sale, after) {
+  scope.querySelectorAll('[data-pay-promo]').forEach(b => b.addEventListener('click', () => {
+    const p = sale.payments[Number(b.dataset.payPromo)];
+    if (!p) return;
+    p.promo_id = b.dataset.promo || null;
+    p.promo_set = true;
+    persistDraft(); after();
+  }));
 }
 
 // Selector de forma de pago CON LOGOS (un <select> no puede mostrar imágenes). Por debajo
@@ -872,11 +973,7 @@ function payRow(p, i) {
           <span class="material-symbols-outlined text-base">close</span>
         </button>
       </div>
-      ${promos.length ? `
-      <select data-pay-promo="${i}" class="ing-input w-full text-sm !py-1.5">
-        <option value="" ${!p.promo_id ? 'selected' : ''}>Sin promo</option>
-        ${promos.map(pr => `<option value="${pr.id}" ${p.promo_id === pr.id ? 'selected' : ''}>${escapeHtml(pr.name)}${Number(pr.installments) > 1 ? ` · ${pr.installments} cuotas` : ''}${Number(pr.discount_pct) > 0 ? ` · ${pr.discount_pct}% desc` : ''}</option>`).join('')}
-      </select>` : ''}
+      ${promos.length ? promoChipsHtml(p, i, promos) : ''}
       ${disc > 0 ? `
       <div class="text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-md px-2 py-1.5 flex items-start gap-1">
         <span class="material-symbols-outlined text-sm leading-none mt-0.5">info</span>
