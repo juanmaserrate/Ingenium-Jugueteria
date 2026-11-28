@@ -451,6 +451,8 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
         itemIds: z.array(z.string().max(30)).max(2000).optional(),
         categoryByProduct: z.record(z.string().regex(/^MLA\d+$/)).optional(),
         titleByProduct: z.record(z.string().min(5).max(60)).optional(),
+        categoryByItem: z.record(z.string().regex(/^MLA\d+$/), z.string().regex(/^MLA\d+$/)).optional(),
+        titleByItem: z.record(z.string().regex(/^MLA\d+$/), z.string().min(5).max(60)).optional(),
         attrsByProduct: z.record(z.array(z.object({ id: z.string().max(60), value_name: z.string().max(200) })).max(20)).optional(),
       }).parse(req.body ?? {});
       return startRepair(b);

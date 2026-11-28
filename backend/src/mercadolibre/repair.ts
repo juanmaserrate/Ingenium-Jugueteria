@@ -62,7 +62,10 @@ export function repairStop() {
 
 // categoryByProduct: categoría de ML elegida a mano para cada producto ({ productId: 'MLA…' }).
 // Si viene, solo se tocan esos productos y se usa esa categoría (no se predice nada).
-export async function startRepair(input: { action: RepairAction; dryRun?: boolean; limit?: number | null; itemIds?: string[]; categoryByProduct?: Record<string, string>; titleByProduct?: Record<string, string>; attrsByProduct?: Record<string, Array<{ id: string; value_name: string }>> }) {
+// categoryByItem / titleByItem (solo 'recategorize'): categoría y título elegidos a mano POR
+// PUBLICACIÓN. Sirve para las que no están en una categoría genérica pero cuyo título nuevo, más
+// descriptivo, Mercado Libre lo clasifica en otro rubro: se cambian categoría y título juntos.
+export async function startRepair(input: { action: RepairAction; dryRun?: boolean; limit?: number | null; itemIds?: string[]; categoryByProduct?: Record<string, string>; titleByProduct?: Record<string, string>; attrsByProduct?: Record<string, Array<{ id: string; value_name: string }>>; categoryByItem?: Record<string, string>; titleByItem?: Record<string, string> }) {
   if (job?.status === 'running') return { started: false, reason: 'Ya hay un arreglo corriendo' };
   const mass = await massStatus();
   if (mass.job?.status === 'running') return { started: false, reason: 'Hay una publicación masiva corriendo' };
@@ -73,6 +76,8 @@ export async function startRepair(input: { action: RepairAction; dryRun?: boolea
   if (input.itemIds?.length) { const only = new Set(input.itemIds); targets = targets.filter((r) => only.has(r.itemId)); }
   const overrides = input.categoryByProduct && Object.keys(input.categoryByProduct).length ? input.categoryByProduct : null;
   if (overrides && input.action !== 'reactivate') targets = targets.filter((r) => !!overrides[r.productId]);
+  const byItem = input.action === 'recategorize' && input.categoryByItem && Object.keys(input.categoryByItem).length ? input.categoryByItem : null;
+  if (byItem) targets = (await auditRows()).filter((r) => !!byItem[r.itemId] && !r.finalized && (r.status === 'active' || r.status === 'paused'));
   if (input.limit && input.limit > 0) targets = targets.slice(0, Math.floor(input.limit));
   if (!targets.length) return { started: false, reason: 'No hay publicaciones para esa acción en la última auditoría' };
 
@@ -82,7 +87,7 @@ export async function startRepair(input: { action: RepairAction; dryRun?: boolea
   };
   stopRequested = false;
   const mine = job;
-  const extras = { titles: input.titleByProduct ?? {}, attrs: input.attrsByProduct ?? {} };
+  const extras = { titles: input.titleByProduct ?? {}, attrs: input.attrsByProduct ?? {}, catByItem: byItem ?? {}, titleByItem: input.titleByItem ?? {} };
   void run(mine, targets, overrides, extras).catch(async (err) => {
     mine.status = 'error'; mine.finishedAt = new Date().toISOString(); mine.message = String(err?.message ?? 'error');
     await save(mine);
@@ -96,16 +101,18 @@ type Ctx = {
   overrides: Record<string, string> | null;
   titles: Record<string, string>;
   attrs: Record<string, Array<{ id: string; value_name: string }>>;
+  catByItem: Record<string, string>;
+  titleByItem: Record<string, string>;
   catPath: (id: string) => Promise<string>;
   catAttrs: (id: string) => Promise<any[]>;
 };
 
-async function run(j: RepairJob, targets: AuditRow[], overrides: Record<string, string> | null, extras: { titles: Record<string, string>; attrs: Record<string, Array<{ id: string; value_name: string }>> } = { titles: {}, attrs: {} }) {
+async function run(j: RepairJob, targets: AuditRow[], overrides: Record<string, string> | null, extras: { titles: Record<string, string>; attrs: Record<string, Array<{ id: string; value_name: string }>>; catByItem?: Record<string, string>; titleByItem?: Record<string, string> } = { titles: {}, attrs: {} }) {
   const ml = await requireMlClient();
   const paths = new Map<string, string>();
   const schemas = new Map<string, any[]>();
   const ctx: Ctx = {
-    ml, holder: { ctx: null }, overrides, titles: extras.titles, attrs: extras.attrs,
+    ml, holder: { ctx: null }, overrides, titles: extras.titles, attrs: extras.attrs, catByItem: extras.catByItem ?? {}, titleByItem: extras.titleByItem ?? {},
     catPath: async (id) => {
       if (!paths.has(id)) {
         try { const c: any = await ml.getCategory(id); paths.set(id, (Array.isArray(c?.path_from_root) ? c.path_from_root.map((x: any) => x.name).join(' > ') : c?.name) || id); }
@@ -225,14 +232,15 @@ async function recategorize(ctx: Ctx, r: AuditRow, dryRun: boolean): Promise<Rep
   const it: any = await ctx.ml.getItem(r.itemId);
   if (it?.status !== 'active' && it?.status !== 'paused') return { ...base(r), result: 'skipped', detail: `Estado ${it?.status}: no se toca` };
   const from = await ctx.catPath(String(it.category_id));
-  if (!isGenericCategory(from)) return { ...base(r), result: 'skipped', detail: 'Ya está en una categoría específica', from };
+  const handPicked = ctx.catByItem[r.itemId];
+  if (!isGenericCategory(from) && !handPicked) return { ...base(r), result: 'skipped', detail: 'Ya está en una categoría específica', from };
   const product = await prisma.product.findUnique({
     where: { id: r.productId },
     select: { name: true, price: true, weight: true, width: true, height: true, depth: true, brand: { select: { name: true } }, tnMapping: { select: { tnProductId: true } } },
   });
   if (!product) return { ...base(r), result: 'skipped', detail: 'El producto ya no existe en el sistema', from };
   // Solo una categoría específica de la MISMA rama donde ya está (ver categoryPick.ts).
-  const forced = ctx.overrides?.[r.productId];
+  const forced = handPicked ?? ctx.overrides?.[r.productId];
   const pick = forced ? { categoryId: forced, path: await ctx.catPath(forced) } : await pickSpecificCategory(String(it.category_id), product.name);
   if (pick && pick.categoryId === String(it.category_id)) return { ...base(r), result: 'skipped', detail: 'Ya está en esa categoría', from };
   if (!pick) return { ...base(r), result: 'skipped', detail: 'Mercado Libre no sugiere una categoría específica dentro de su rubro: hay que elegirla a mano', from };
@@ -240,12 +248,21 @@ async function recategorize(ctx: Ctx, r: AuditRow, dryRun: boolean): Promise<Rep
   const to = pick.path;
 
   // Datos obligatorios de la categoría nueva que la publicación todavía no tiene.
-  const title = String(it.family_name || it.title || product.name).slice(0, 60);
+  const newTitle = ctx.titleByItem[r.itemId] ? String(ctx.titleByItem[r.itemId]).slice(0, 60) : null;
+  const title = String(newTitle || it.family_name || it.title || product.name).slice(0, 60);
   const need = missingForCategory(await ctx.catAttrs(info.categoryId), it.attributes, { title, brand: product.brand?.name ?? null });
   if (need.blocking.length) return { ...base(r), result: 'skipped', detail: `La categoría nueva pide datos que no tenemos: ${need.blocking.join(', ')}`, from, to };
   if (dryRun) return { ...base(r), result: 'preview', detail: need.fill.length ? `Se completaría: ${need.fill.map((a) => a.id).join(', ')}` : 'Cambio directo', from, to, link: it?.permalink ?? null };
 
   await ctx.ml.updateItem(r.itemId, { category_id: info.categoryId, ...(need.fill.length ? { attributes: need.fill } : {}) });
+  // Título nuevo (si se pidió): después de la categoría, para que queden coherentes.
+  let titleNote = '';
+  if (newTitle && newTitle !== String(it.family_name || it.title || '')) {
+    try {
+      if (it.family_name) await ctx.ml.setFamilyName(r.itemId, newTitle); else await ctx.ml.updateItem(r.itemId, { title: newTitle });
+      titleNote = ' · título nuevo';
+    } catch (err: any) { titleNote = ` · título sin cambiar (${mlErrorText(err).slice(0, 100)})`; }
+  }
 
   // Precio: mismo criterio que al publicar (que quede lo mismo que en el local), con la comisión
   // de la categoría nueva. Solo publicaciones sin variaciones de ML; cambios chicos, no saltos.
@@ -266,7 +283,7 @@ async function recategorize(ctx: Ctx, r: AuditRow, dryRun: boolean): Promise<Rep
       }
     }
   } catch (err: any) { priceNote = ` · precio sin ajustar (${mlErrorText(err).slice(0, 120)})`; }
-  return { ...base(r), result: 'ok', detail: `Categoría cambiada${priceNote}`, from, to, link: it?.permalink ?? null };
+  return { ...base(r), result: 'ok', detail: `Categoría cambiada${titleNote}${priceNote}`, from, to, link: it?.permalink ?? null };
 }
 
 // 3) Dadas de baja por ML → desvincular y publicar de nuevo en una categoría específica.
