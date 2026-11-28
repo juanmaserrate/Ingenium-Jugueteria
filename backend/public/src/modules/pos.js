@@ -802,7 +802,7 @@ function methodPickerHtml(p, i) {
               : `<span class="material-symbols-outlined text-[#d82f1e]">touch_app</span><span class="flex-1 text-sm text-[#7d6c5c]">Elegí la forma de pago</span>`}
         <span class="material-symbols-outlined text-base text-[#7d6c5c]">expand_more</span>
       </button>
-      <div data-pm-panel class="hidden absolute left-0 right-0 top-full mt-1 z-50 bg-white dark:bg-[#1f1712] border border-[#f5dfca] rounded-xl shadow-xl p-1.5 grid grid-cols-2 gap-1 max-h-72 overflow-y-auto">
+      <div data-pm-panel class="hidden absolute left-0 right-0 top-full mt-1 z-50 bg-white dark:bg-[#1f1712] border border-[#f5dfca] rounded-xl shadow-xl p-1.5 grid grid-cols-1 gap-0.5 max-h-80 overflow-y-auto">
         ${methods.map(m => `
           <button type="button" data-pm-pick="${escapeHtml(m.id)}" class="flex items-center gap-2 p-1.5 rounded-lg text-left hover:bg-[#fff1e6] dark:hover:bg-[#2a2018] ${p.method_id === m.id ? 'bg-[#fff1e6] ring-2 ring-[#d82f1e]' : ''}">
             ${payLogoHtml(m, { size: 30, w: 50, rounded: 7 })}

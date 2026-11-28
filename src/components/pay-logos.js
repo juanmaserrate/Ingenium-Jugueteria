@@ -16,7 +16,7 @@ export const PAY_LOGOS = {
   transferencia: { label: 'Transferencia',     group: 'generic', icon: 'account_balance',   bg: '#2563eb', fg: '#fff' },
   debito:        { label: 'Débito',            group: 'generic', icon: 'credit_card',       bg: '#0d9488', fg: '#fff' },
   credito:       { label: 'Crédito',           group: 'generic', icon: 'credit_score',      bg: '#7c3aed', fg: '#fff' },
-  qr:            { label: 'QR',                group: 'generic', icon: 'qr_code_2',         bg: '#241a0d', fg: '#fff' },
+  qr:            { label: 'QR',                group: 'generic', icon: 'qr_code_2',         bg: '#475569', fg: '#fff' },
   billetera:     { label: 'Billetera virtual', group: 'generic', icon: 'account_balance_wallet', bg: '#ea580c', fg: '#fff' },
   cheque:        { label: 'Cheque',            group: 'generic', icon: 'receipt_long',      bg: '#64748b', fg: '#fff' },
   otro:          { label: 'Otro',              group: 'generic', icon: 'paid',              bg: '#7d6c5c', fg: '#fff' },
