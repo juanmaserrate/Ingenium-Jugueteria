@@ -680,7 +680,22 @@ async function renderProducts(container, forceReload = false) {
       MercadoLibre: p.linked_ml ? 'Vinculado' : 'No vinculado',
       TiendaNube: p.linked_tn ? 'Vinculado' : 'No vinculado',
     }));
-    exportSimple(`productos_${new Date().toISOString().slice(0,10)}.xlsx`, rows, 'Productos');
+    // Segunda hoja: lo mismo que se está viendo (con los filtros puestos), resumido por categoría.
+    const byCat = new Map();
+    for (const r of rows) {
+      const k = r.Categoria || 'Sin categoría';
+      const o = byCat.get(k) || { Categoria: k, Productos: 0, Unidades_Lomas: 0, Unidades_Banfield: 0, Solo_en_Lomas: 0, Solo_en_Banfield: 0 };
+      o.Productos++;
+      o.Unidades_Lomas += Number(r.Stock_Lomas) || 0;
+      o.Unidades_Banfield += Number(r.Stock_Banfield) || 0;
+      if ((Number(r.Stock_Lomas) || 0) > 0 && !(Number(r.Stock_Banfield) > 0)) o.Solo_en_Lomas++;
+      if ((Number(r.Stock_Banfield) || 0) > 0 && !(Number(r.Stock_Lomas) > 0)) o.Solo_en_Banfield++;
+      byCat.set(k, o);
+    }
+    const catRows = [...byCat.values()].sort((a, b) => b.Productos - a.Productos);
+    const sum = (k) => catRows.reduce((n, r) => n + r[k], 0);
+    if (catRows.length) catRows.push({ Categoria: 'TOTAL', Productos: sum('Productos'), Unidades_Lomas: sum('Unidades_Lomas'), Unidades_Banfield: sum('Unidades_Banfield'), Solo_en_Lomas: sum('Solo_en_Lomas'), Solo_en_Banfield: sum('Solo_en_Banfield') });
+    exportToXLSX({ filename: `productos_${new Date().toISOString().slice(0,10)}.xlsx`, sheets: [{ name: 'Productos', rows }, { name: 'Por categoria', rows: catRows }] });
     toast('XLSX generado', 'success');
   });
 
