@@ -7,6 +7,7 @@
 import { api, getApiBase, getToken } from '../core/api.js';
 import { currentSession, isAdmin } from '../core/auth.js';
 import { toast } from '../core/notifications.js';
+import { openModal } from '../components/modal.js';
 
 const state = {
   conversationId: null,
@@ -73,6 +74,51 @@ export function renderMarkdown(text) {
   return out.join('');
 }
 
+// ---- Medidor de gasto (solo administrador) ----
+// Dólares estimados con el precio de lista del modelo; la factura real es la de Anthropic.
+function usd(n) {
+  const v = Number(n) || 0;
+  const dec = v > 0 && v < 0.1 ? 3 : 2;
+  return `US$ ${v.toLocaleString('es-AR', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+}
+let _usage = null;
+async function loadUsage(root) {
+  if (!isAdmin() || !state.enabled) return;
+  const chip = root.querySelector('#ai-usage');
+  if (!chip) return;
+  try {
+    _usage = await api('/api/ai/usage');
+    chip.classList.remove('hidden');
+    chip.innerHTML = `<span class="material-symbols-outlined text-base">paid</span><span>Gasto: hoy <b>${usd(_usage.today.cost)}</b> · mes <b>${usd(_usage.month.cost)}</b></span>`;
+  } catch { /* sin medidor: el chat funciona igual */ }
+}
+function openUsageModal() {
+  if (!_usage) return;
+  const u = _usage;
+  const monthName = (ym) => { const [y, m] = ym.split('-'); return `${['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][Number(m) - 1]} ${y}`; };
+  const box = (label, v) => `<div class="bg-[#fff8f4] dark:bg-[#2a2018] rounded-xl p-3"><div class="text-[10px] font-bold uppercase text-[#7d6c5c] dark:text-[#c9b6a4]">${label}</div><div class="text-xl font-black text-[#d82f1e]">${usd(v.cost)}</div><div class="text-xs text-[#7d6c5c] dark:text-[#c9b6a4]">${v.questions} pregunta(s)</div></div>`;
+  const avg = u.month.questions ? u.month.cost / u.month.questions : 0;
+  openModal({
+    title: 'Gasto del asistente',
+    size: 'sm',
+    bodyHTML: `
+      <div class="grid grid-cols-3 gap-2">
+        ${box('Hoy', u.today)}${box(monthName(u.month.label), u.month)}${box(monthName(u.prevMonth.label), u.prevMonth)}
+      </div>
+      <p class="text-xs text-[#7d6c5c] dark:text-[#c9b6a4] mt-2">Promedio de este mes: <b>${usd(avg)}</b> por pregunta.</p>
+      ${u.users.length ? `
+      <div class="text-xs font-bold uppercase text-[#7d6c5c] dark:text-[#c9b6a4] mt-4 mb-1">Por usuario (este mes)</div>
+      <div class="space-y-1">${u.users.map(x => `<div class="flex justify-between text-sm"><span>${esc(x.name || 'Sin nombre')} <span class="text-xs text-[#7d6c5c] dark:text-[#c9b6a4]">· ${x.questions} pregunta(s)</span></span><b>${usd(x.cost)}</b></div>`).join('')}</div>` : ''}
+      ${u.days.length ? `
+      <div class="text-xs font-bold uppercase text-[#7d6c5c] dark:text-[#c9b6a4] mt-4 mb-1">Por día (este mes)</div>
+      <div class="space-y-1 max-h-48 overflow-y-auto">${u.days.map(d => `<div class="flex justify-between text-sm"><span>${d.day.split('-').reverse().join('/')} <span class="text-xs text-[#7d6c5c] dark:text-[#c9b6a4]">· ${d.questions} pregunta(s)</span></span><b>${usd(d.cost)}</b></div>`).join('')}</div>` : '<p class="text-sm text-[#7d6c5c] dark:text-[#c9b6a4] mt-4">Todavía no hay preguntas registradas este mes.</p>'}
+      <p class="text-[11px] text-[#7d6c5c] dark:text-[#c9b6a4] bg-[#fff8f4] dark:bg-[#2a2018] rounded-md p-2 mt-4">Es una <b>estimación</b> en dólares según el precio de lista del modelo y los tokens que usó cada respuesta. Lo que se cobra de verdad se ve en la consola de Anthropic. Se cuenta desde que se agregó este medidor.</p>
+    `,
+    footerHTML: `<button class="ing-btn-secondary" data-act="close">Cerrar</button>`,
+    onOpen: (el, close) => el.querySelector('[data-act="close"]').addEventListener('click', () => close(null)),
+  });
+}
+
 // ---- Pantalla ----
 function suggestions() {
   const base = [
@@ -95,6 +141,7 @@ function bubble(m, idx) {
       <div class="max-w-[85%] min-w-0 rounded-2xl rounded-bl-md px-4 py-2.5 bg-white dark:bg-[#241c16] border border-[#fff1e6] dark:border-[#3a2e24] text-sm text-[#241a0d] dark:text-[#fff1e6] break-words ${m.error ? '!border-red-300' : ''}">
         ${m.text ? `<div data-md>${renderMarkdown(m.text)}</div>` : ''}
         ${m.error ? `<div class="text-red-600 dark:text-red-400 text-xs font-bold ${m.text ? 'mt-2' : ''}">${esc(m.error)}</div>` : ''}
+        ${m.costUsd != null ? `<div class="text-[10px] text-[#7d6c5c] dark:text-[#c9b6a4] mt-1.5" title="Costo estimado de esta respuesta">${usd(m.costUsd)}</div>` : ''}
         ${last && state.busy ? `<div class="text-xs text-[#7d6c5c] dark:text-[#c9b6a4] flex items-center gap-1.5 ${m.text ? 'mt-2' : ''}"><span class="material-symbols-outlined text-sm animate-spin">progress_activity</span><span>${esc(state.status || (waiting ? 'Pensando…' : 'Escribiendo…'))}</span></div>` : ''}
       </div>
     </div>`;
@@ -187,6 +234,7 @@ async function send(root, text) {
         else if (event === 'tool') state.status = `${payload.label || 'Consultando el sistema'}…`;
         else if (event === 'done') {
           state.conversationId = payload.conversationId || state.conversationId;
+          if (payload.costUsd != null) reply.costUsd = payload.costUsd;
           try { localStorage.setItem(convKey(), state.conversationId); } catch { /* sin storage */ }
         } else if (event === 'error') reply.error = payload.message || 'No se pudo completar la respuesta.';
         schedulePaint(root);
@@ -200,6 +248,7 @@ async function send(root, text) {
     state.busy = false; state.status = ''; state.abort = null;
     paintComposer(root); paintMessages(root);
     root.querySelector('#ai-input')?.focus();
+    void loadUsage(root);
   }
 }
 
@@ -220,7 +269,10 @@ export async function mount(el) {
           <h1 class="text-3xl font-black text-[#241a0d] dark:text-[#fff1e6]">Asistente IA</h1>
           <p class="text-sm text-[#7d6c5c] dark:text-[#c9b6a4] mt-1">Preguntale por las ventas, los productos y el stock</p>
         </div>
-        <button id="ai-new" class="ing-btn-secondary flex items-center gap-2"><span class="material-symbols-outlined text-base">add_comment</span> Nueva conversación</button>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button id="ai-usage" type="button" title="Ver el detalle del gasto" class="hidden flex items-center gap-1.5 px-3 py-2 rounded-full border-2 border-[#f5dfca] dark:border-[#3a2e24] text-xs text-[#241a0d] dark:text-[#fff1e6] hover:border-[#d82f1e] transition-all"></button>
+          <button id="ai-new" class="ing-btn-secondary flex items-center gap-2"><span class="material-symbols-outlined text-base">add_comment</span> Nueva conversación</button>
+        </div>
       </div>
       <div id="ai-off" class="hidden ing-card p-3 mb-3 border-l-4 border-amber-500 text-sm text-[#241a0d] dark:text-[#fff1e6]"></div>
       <div id="ai-messages" class="flex-1 overflow-y-auto rounded-2xl bg-[#fff8f4] dark:bg-[#17120e] border border-[#fff1e6] dark:border-[#2a2018] p-4"></div>
@@ -242,6 +294,7 @@ export async function mount(el) {
   });
   input.addEventListener('input', () => { input.style.height = ''; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; });
   el.querySelector('#ai-new').addEventListener('click', () => newConversation(el));
+  el.querySelector('#ai-usage').addEventListener('click', openUsageModal);
   paintComposer(el); paintMessages(el);
 
   // ¿Está configurada la clave en el servidor?
@@ -257,6 +310,7 @@ export async function mount(el) {
       : '<b>El asistente todavía no está activado.</b> Avisale al administrador.';
     paintComposer(el);
   }
+  void loadUsage(el);
 
   // Retomar la última conversación de este usuario en este navegador.
   let saved = null;

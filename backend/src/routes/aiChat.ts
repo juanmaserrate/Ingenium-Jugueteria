@@ -3,12 +3,17 @@ import { z } from 'zod';
 import { env } from '../config.js';
 import { AppError } from '../utils/errors.js';
 import { aiChatEnabled, aiErrorMessage, conversationTranscript, runChatTurn } from '../services/aiChat.js';
+import { usageSummary } from '../services/aiUsage.js';
+import { requireRole } from '../auth/jwt.js';
 
 // Asistente de IA. La respuesta se transmite en vivo (Server-Sent Events) sobre el POST.
 export async function aiChatRoutes(app: FastifyInstance) {
   app.addHook('preHandler', app.authenticate);
 
   app.get('/ai/status', async () => ({ enabled: aiChatEnabled(), model: env.ANTHROPIC_CHAT_MODEL }));
+
+  // Medidor de gasto (solo administrador).
+  app.get('/ai/usage', { preHandler: requireRole('admin') }, async () => usageSummary());
 
   app.get('/ai/conversations/:id', async (req) => {
     const { id } = req.params as { id: string };

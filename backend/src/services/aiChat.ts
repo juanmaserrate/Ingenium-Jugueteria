@@ -4,6 +4,7 @@ import { env } from '../config.js';
 import { AppError } from '../utils/errors.js';
 import { randomId } from '../utils/crypto.js';
 import { AI_TOOLS, runAiTool, toolLabel, type ToolCtx } from './aiTools.js';
+import { recordUsage, type CallUsage } from './aiUsage.js';
 
 // Chat de IA del sistema ("Asistente"). Usa la API de Claude (Messages API) con su propia
 // clave (ANTHROPIC_CHAT_API_KEY, distinta de la del escaneo de facturas) y herramientas de
@@ -128,11 +129,13 @@ export async function runChatTurn(opts: {
 
   const client = new Anthropic({ apiKey: env.ANTHROPIC_CHAT_API_KEY });
   let usageIn = 0, usageOut = 0;
+  const calls: CallUsage[] = [];   // uso de cada llamada a la API, para el medidor de gasto
   let wroteText = false;       // ya se mandó texto en este turno
   let needSep = false;         // separar el texto del paso siguiente
   let jsonRetries = 0;
   let finished = false;
 
+  try {
   for (let step = 0; step < MAX_STEPS && !finished; step++) {
     const stream = client.beta.messages.stream({
       model: env.ANTHROPIC_CHAT_MODEL,
@@ -166,6 +169,13 @@ export async function runChatTurn(opts: {
       step--;
       continue;
     }
+    calls.push({
+      model: msg.model || env.ANTHROPIC_CHAT_MODEL,
+      input: msg.usage?.input_tokens ?? 0,
+      cacheRead: msg.usage?.cache_read_input_tokens ?? 0,
+      cacheWrite: msg.usage?.cache_creation_input_tokens ?? 0,
+      output: msg.usage?.output_tokens ?? 0,
+    });
     usageIn += (msg.usage?.input_tokens ?? 0) + (msg.usage?.cache_read_input_tokens ?? 0) + (msg.usage?.cache_creation_input_tokens ?? 0);
     usageOut += msg.usage?.output_tokens ?? 0;
 
@@ -211,7 +221,13 @@ export async function runChatTurn(opts: {
   conv.updatedAt = new Date().toISOString();
   conv.usage = { input: (conv.usage?.input ?? 0) + usageIn, output: (conv.usage?.output ?? 0) + usageOut };
   await saveConversation(conv);
-  emit('done', { conversationId: conv.id });
+  const cost = await recordUsage({ id: user.userId, name: dbUser?.name ?? '' }, calls.splice(0));
+  // El costo de la respuesta solo se le muestra al administrador.
+  emit('done', { conversationId: conv.id, ...(user.role === 'admin' ? { costUsd: cost } : {}) });
+  } finally {
+    // Si el turno se cortó o falló, lo que se llegó a gastar se registra igual.
+    if (calls.length) await recordUsage({ id: user.userId, name: dbUser?.name ?? '' }, calls);
+  }
 }
 
 // Mensaje para mostrarle al usuario cuando falla la llamada a Claude.
