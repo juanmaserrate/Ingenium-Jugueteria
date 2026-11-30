@@ -107,6 +107,7 @@
     registerRoute('/ventas-ml',            () => import('./src/modules/ventas-ml.js'));
     registerRoute('/preguntas-ml',         () => import('./src/modules/preguntas-ml.js'));
     registerRoute('/senas',                () => import('./src/modules/senas.js'));
+    registerRoute('/asistente',            () => import('./src/modules/assistant.js'));
 
     // Arrancar cola de sync local para modo offline
     import('./src/core/sync-queue.js');

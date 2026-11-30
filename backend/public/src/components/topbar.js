@@ -44,6 +44,7 @@ const PAGE_LABELS = {
   '/reports': 'Reportes',
   '/history': 'Historial',
   '/settings': 'Configuración',
+  '/asistente': 'Asistente IA',
 };
 
 const ROLE_LABELS = {

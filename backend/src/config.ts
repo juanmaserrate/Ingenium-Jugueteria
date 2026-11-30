@@ -51,6 +51,10 @@ const schema = z.object({
   // Escaneo de facturas con Claude (módulo de compras). Vacío → scan deshabilitado (503 controlado).
   ANTHROPIC_API_KEY: z.string().default(''),
   ANTHROPIC_MODEL: z.string().default('claude-sonnet-4-5'),
+  // Chat de IA del sistema (Asistente). Usa su PROPIA clave, distinta de la del escaneo.
+  // Vacia -> el asistente responde 503 controlado.
+  ANTHROPIC_CHAT_API_KEY: z.string().default(''),
+  ANTHROPIC_CHAT_MODEL: z.string().default('claude-opus-5-5'),
 });
 
 const parsed = schema.safeParse(process.env);

@@ -1,11 +1,18 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../db.js';
+import { AppError } from '../utils/errors.js';
 
 // Almacén genérico clave/valor por colección. El front guarda el objeto completo
 // como value; list() devuelve los values (mismo shape que getAll() de IndexedDB).
 export async function kvRoutes(app: FastifyInstance) {
   app.addHook('preHandler', app.authenticate);
+  // Colecciones internas del servidor (p. ej. las conversaciones del asistente de IA, que
+  // son de cada usuario): no se leen ni se escriben por este almacen generico.
+  app.addHook('preHandler', async (req) => {
+    const collection = String((req.params as any)?.collection ?? '');
+    if (collection.startsWith('ai_')) throw new AppError(403, 'Coleccion reservada', 'FORBIDDEN');
+  });
 
   app.get('/kv/:collection', async (req) => {
     const { collection } = req.params as { collection: string };

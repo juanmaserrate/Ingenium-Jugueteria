@@ -29,6 +29,7 @@ const NAV = [
   { path: '/ventas',       label: 'Ventas',           icon: 'receipt_long' },
   { path: '/returns',      label: 'Devoluciones',     icon: 'assignment_return' },
   { path: '/cash',         label: 'Caja',             icon: 'account_balance_wallet' },
+  { path: '/asistente',    label: 'Asistente IA',     icon: 'smart_toy' },
 
   { section: 'Catálogo' },
   { path: '/inventory',    label: 'Inventario',       icon: 'inventory_2' },
