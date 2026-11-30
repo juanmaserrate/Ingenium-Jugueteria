@@ -325,6 +325,25 @@ export async function autoMatch(
       include: { product: true },
     });
     if (!variant) {
+      // El código también puede estar cargado como código del PRODUCTO (pasa en muchos productos
+      // de una sola variante, que tienen ahí el código de barras). Con varias variantes no se
+      // puede saber cuál es, así que no se vincula solo.
+      const codes = [barcode, sku].filter(Boolean) as string[];
+      const prod = await prisma.product.findFirst({
+        where: { code: { in: codes }, active: true },
+        include: { variants: { select: { id: true }, take: 2 } },
+      });
+      if (prod && prod.variants.length === 1) {
+        results.push({
+          matchType: barcode && prod.code === barcode ? 'matched_barcode' : 'matched_sku',
+          variantId: prod.variants[0].id,
+          productId: prod.id,
+          productName: prod.name,
+          currentCost: prod.cost,
+          currentPrice: prod.price,
+        });
+        continue;
+      }
       results.push({ matchType: 'new', variantId: null, productId: null });
       continue;
     }

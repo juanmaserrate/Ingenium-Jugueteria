@@ -54,6 +54,7 @@ export const guardarCompraInput = z.object({
     costo_unitario: z.number().min(0),
     barcode: z.string().nullable().optional(),
     sku: z.string().nullable().optional(),
+    codigo_sistema: z.string().nullable().optional(),
     precio_venta: z.number().min(0).nullable().optional(),
     lomas: z.number().int().min(0).nullable().optional(),
     banfield: z.number().int().min(0).nullable().optional(),
@@ -76,7 +77,16 @@ export async function guardarCompra(input: z.infer<typeof guardarCompraInput>, c
     else supplierNote = found.length ? `Proveedor de la factura: "${sup}" (hay ${found.length}+ parecidos: elegilo en Compras).` : `Proveedor de la factura: "${sup}" (no está cargado en el sistema).`;
   }
 
-  const matches = await autoMatch(input.lineas.map((l) => ({ barcode: l.barcode, sku: l.sku })));
+  const matches: any[] = await autoMatch(input.lineas.map((l) => ({ barcode: l.barcode, sku: l.sku })));
+  // Líneas que no se reconocieron por los códigos de la factura pero que el asistente
+  // identificó como un producto ya cargado (por nombre): se vinculan por su código del sistema.
+  for (let i = 0; i < input.lineas.length; i++) {
+    const code = input.lineas[i].codigo_sistema?.trim();
+    if (!matches[i]?.variantId && code) {
+      const [m2] = await autoMatch([{ barcode: code, sku: code }]);
+      if ((m2 as any)?.variantId) matches[i] = m2;
+    }
+  }
   const nuevos: string[] = [];
   let existentes = 0;
   const items: PurchaseItemInput[] = input.lineas.map((l, i) => {

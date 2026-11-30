@@ -353,6 +353,7 @@ const DEFS: ToolDef[] = [
                 costo_unitario: { type: 'number', description: 'Costo neto por unidad, sin IVA.' },
                 barcode: { type: 'string', description: 'Código de barras, solo si figura en la factura.' },
                 sku: { type: 'string', description: 'Código del proveedor, si figura.' },
+                codigo_sistema: { type: 'string', description: 'Código que el producto tiene en el sistema (campo "codigo" de buscar_productos), solo cuando la factura no lo reconoció por sus códigos pero vos lo identificaste como un producto que ya está cargado. Así se vincula al existente en vez de crear uno duplicado.' },
                 precio_venta: { type: 'number', description: 'Precio de venta. Omitir para usar el precio actual (producto existente) o costo + margen (producto nuevo).' },
                 lomas: { type: 'integer', description: 'Unidades para Lomas. Omitir junto con banfield para repartir mitad y mitad.' },
                 banfield: { type: 'integer', description: 'Unidades para Banfield.' },
