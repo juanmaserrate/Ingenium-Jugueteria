@@ -198,6 +198,9 @@ export async function runChatTurn(opts: {
       content: toolUses.map((t, i) => ({ type: 'tool_result' as const, tool_use_id: t.id, content: results[i].content, ...(results[i].isError ? { is_error: true } : {}) })),
     });
     needSep = true;
+    // Después de consultar datos, la API entrega la respuesta toda junta al final (no letra
+    // por letra): mientras tanto se avisa que ya tiene los datos y está redactando.
+    emit('tool', { label: 'Ya tengo los datos, preparando la respuesta' });
   }
 
   if (!finished) {
