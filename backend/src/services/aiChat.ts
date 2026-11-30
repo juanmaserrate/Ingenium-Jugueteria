@@ -155,8 +155,13 @@ export async function runChatTurn(opts: {
       max_tokens: 16000,
       // Si el modelo declina por sus filtros de seguridad, la API reintenta sola con el
       // modelo de respaldo que corresponda (en la misma llamada).
-      betas: ['server-side-fallback-2026-07-01'],
+      betas: ['server-side-fallback-2026-07-01', 'thinking-binding-controls-2026-08-01'] as any,
       fallbacks: 'default' as any,
+      // El razonamiento guardado de turnos anteriores queda atado a las instrucciones y a la
+      // lista de herramientas de ese momento. Si cambian (una versión nueva del sistema, otro
+      // rol del usuario), en vez de rechazar el pedido la API descarta ese razonamiento viejo
+      // y la conversación sigue con el texto y los datos, que es lo que importa.
+      thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } } as any,
       output_config: { effort: 'medium' },
       cache_control: { type: 'ephemeral' },
       system: [{ type: 'text', text: SYSTEM }, { type: 'text', text: userBlock(dbUser?.name ?? '', ctx) }],
