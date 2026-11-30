@@ -83,6 +83,8 @@ export async function runSeed() {
   try {
     await prisma.$executeRawUnsafe(
       `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "seller_name" TEXT`,
+      `ALTER TABLE "purchase_items" ADD COLUMN IF NOT EXISTS "publish_ml" BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE "purchase_items" ADD COLUMN IF NOT EXISTS "ml_title" TEXT`,
     );
   } catch (err) {
     console.warn('[seed] no se pudo asegurar sales.seller_name:', err);

@@ -5,7 +5,7 @@
 // (Server-Sent Events sobre el POST /api/ai/chat).
 
 import { api, getApiBase, getToken } from '../core/api.js';
-import { currentSession, isAdmin } from '../core/auth.js';
+import { currentSession, isAdmin, activeBranchId } from '../core/auth.js';
 import { toast } from '../core/notifications.js';
 import { openModal } from '../components/modal.js';
 
@@ -16,6 +16,8 @@ const state = {
   status: '',         // "Consultando las ventas…" mientras corre una herramienta
   enabled: true,
   abort: null,
+  attachments: [],    // facturas ya subidas, esperando el próximo mensaje: [{ purchaseId, documentId, filename }]
+  uploading: false,
 };
 
 const convKey = () => `ai_conv_${currentSession()?.user_id || 'anon'}`;
@@ -25,6 +27,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 function inline(s) {
   return s
     .replace(/`([^`]+)`/g, '<code class="px-1 rounded bg-[#f5dfca] dark:bg-[#3a2e24] text-[0.85em]">$1</code>')
+    .replace(/\[([^\]]+)\]\((#\/[a-z0-9\-\/]*)\)/gi, '<a href="$2" class="font-bold text-[#d82f1e] underline">$1</a>')
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
     .replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s).,;:!?]|$)/g, '$1<i>$2</i>');
 }
@@ -128,6 +131,11 @@ function suggestions() {
   ];
   return isAdmin() ? [...base, '¿Cuánta ganancia dejó este mes cada sucursal?'] : base;
 }
+function emptyHint() {
+  return isAdmin()
+    ? 'Puedo consultar las ventas, los productos y el stock. También podés adjuntarme una factura de proveedor con el clip y te armo la compra en Compras (el stock se suma cuando la recibís ahí).'
+    : 'Puedo consultar las ventas, los productos y el stock del sistema. Solo leo datos: no cambio nada.';
+}
 
 function bubble(m, idx) {
   if (m.role === 'user') {
@@ -157,7 +165,7 @@ function paintMessages(root) {
       <div class="h-full flex flex-col items-center justify-center text-center px-4">
         <span class="material-symbols-outlined text-5xl text-[#d82f1e]">smart_toy</span>
         <h2 class="text-xl font-black text-[#241a0d] dark:text-[#fff1e6] mt-2">Hola${name}. ¿En qué te ayudo?</h2>
-        <p class="text-sm text-[#7d6c5c] dark:text-[#c9b6a4] mt-1 max-w-md">Puedo consultar las ventas, los productos y el stock del sistema. Solo leo datos: no cambio nada.</p>
+        <p class="text-sm text-[#7d6c5c] dark:text-[#c9b6a4] mt-1 max-w-md">${emptyHint()}</p>
         <div class="flex flex-wrap justify-center gap-2 mt-5 max-w-xl">
           ${suggestions().map((s) => `<button type="button" data-suggest class="px-3 py-1.5 rounded-full border-2 border-[#f5dfca] dark:border-[#3a2e24] text-sm font-bold text-[#241a0d] dark:text-[#fff1e6] hover:border-[#d82f1e] transition-all">${esc(s)}</button>`).join('')}
         </div>
@@ -174,7 +182,16 @@ function paintComposer(root) {
   const input = root.querySelector('#ai-input');
   if (!btn || !input) return;
   input.disabled = !state.enabled;
-  btn.disabled = !state.enabled;
+  btn.disabled = !state.enabled || state.uploading;
+  const chips = root.querySelector('#ai-attachments');
+  if (chips) {
+    chips.innerHTML = [
+      ...state.attachments.map((a, i) => `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#fff1e6] dark:bg-[#2a2018] text-xs font-bold text-[#241a0d] dark:text-[#fff1e6]"><span class="material-symbols-outlined text-sm">description</span>${esc(a.filename)}<button type="button" data-unattach="${i}" title="Quitar" class="ml-0.5 text-[#7d6c5c] hover:text-red-600">×</button></span>`),
+      state.uploading ? '<span class="inline-flex items-center gap-1 text-xs text-[#7d6c5c] dark:text-[#c9b6a4]"><span class="material-symbols-outlined text-sm animate-spin">progress_activity</span>Subiendo la factura…</span>' : '',
+    ].join('');
+    chips.classList.toggle('hidden', !state.attachments.length && !state.uploading);
+    chips.querySelectorAll('[data-unattach]').forEach((b) => b.addEventListener('click', () => { state.attachments.splice(Number(b.dataset.unattach), 1); paintComposer(root); }));
+  }
   btn.innerHTML = state.busy
     ? '<span class="material-symbols-outlined text-base">stop</span> Detener'
     : '<span class="material-symbols-outlined text-base">send</span> Enviar';
@@ -189,11 +206,12 @@ function schedulePaint(root) {
 }
 
 async function send(root, text) {
-  const message = String(text || '').trim();
-  if (!message || state.busy || !state.enabled) return;
+  const attachments = state.attachments.splice(0);
+  const message = String(text || '').trim() || (attachments.length ? 'Cargá esta factura.' : '');
+  if (!message || state.busy || !state.enabled || state.uploading) { state.attachments.push(...attachments); return; }
   const input = root.querySelector('#ai-input');
   if (input) { input.value = ''; input.style.height = ''; }
-  state.messages.push({ role: 'user', text: message });
+  state.messages.push({ role: 'user', text: [...attachments.map((a) => `📎 ${a.filename}`), message].join('\n\n') });
   const reply = { role: 'assistant', text: '' };
   state.messages.push(reply);
   state.busy = true; state.status = '';
@@ -206,7 +224,7 @@ async function send(root, text) {
     const res = await fetch(`${getApiBase()}/api/ai/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken() || ''}` },
-      body: JSON.stringify({ message, ...(state.conversationId ? { conversationId: state.conversationId } : {}) }),
+      body: JSON.stringify({ message, ...(attachments.length ? { attachments } : {}), ...(state.conversationId ? { conversationId: state.conversationId } : {}) }),
       signal: state.abort.signal,
     });
     if (!res.ok || !res.body) {
@@ -252,9 +270,33 @@ async function send(root, text) {
   }
 }
 
+// Sube una factura (PDF o foto): el servidor crea una compra en borrador con el archivo y
+// devuelve los identificadores que viajan con el próximo mensaje.
+async function uploadInvoice(root, file) {
+  if (!file || state.uploading) return;
+  if (file.size > 10 * 1024 * 1024) { toast('El archivo pesa más de 10 MB', 'warn'); return; }
+  state.uploading = true; paintComposer(root);
+  try {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    const res = await fetch(`${getApiBase()}/api/ai/attachments?branchId=${encodeURIComponent(activeBranchId() || '')}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${getToken() || ''}` }, body: fd,
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(body?.error || `No se pudo subir (error ${res.status})`);
+    state.attachments.push({ purchaseId: body.purchaseId, documentId: body.documentId, filename: body.filename });
+    toast(`Factura adjunta (compra #${body.purchaseNumber} en borrador)`, 'success');
+  } catch (e) {
+    toast(e?.message || 'No se pudo subir la factura', 'error');
+  } finally {
+    state.uploading = false; paintComposer(root);
+    root.querySelector('#ai-input')?.focus();
+  }
+}
+
 async function newConversation(root) {
   if (state.busy) state.abort?.abort();
-  state.conversationId = null; state.messages = [];
+  state.conversationId = null; state.messages = []; state.attachments = [];
   try { localStorage.removeItem(convKey()); } catch { /* sin storage */ }
   paintMessages(root);
   root.querySelector('#ai-input')?.focus();
@@ -262,6 +304,7 @@ async function newConversation(root) {
 
 export async function mount(el) {
   state.messages = []; state.busy = false; state.status = ''; state.conversationId = null; state.enabled = true;
+  state.attachments = []; state.uploading = false;
   el.innerHTML = `
     <div class="flex flex-col h-[calc(100vh-10.5rem)] min-h-[420px]">
       <div class="flex items-start justify-between gap-3 flex-wrap mb-3">
@@ -276,7 +319,9 @@ export async function mount(el) {
       </div>
       <div id="ai-off" class="hidden ing-card p-3 mb-3 border-l-4 border-amber-500 text-sm text-[#241a0d] dark:text-[#fff1e6]"></div>
       <div id="ai-messages" class="flex-1 overflow-y-auto rounded-2xl bg-[#fff8f4] dark:bg-[#17120e] border border-[#fff1e6] dark:border-[#2a2018] p-4"></div>
+      <div id="ai-attachments" class="hidden mt-2 flex flex-wrap gap-1.5 max-w-3xl w-full mx-auto"></div>
       <form id="ai-form" class="mt-3 flex items-end gap-2 max-w-3xl w-full mx-auto">
+        ${isAdmin() ? `<label title="Adjuntar una factura de proveedor (PDF o foto) para que arme la compra" class="shrink-0 w-11 h-11 rounded-full border-2 border-[#f5dfca] dark:border-[#3a2e24] flex items-center justify-center cursor-pointer text-[#7d6c5c] dark:text-[#c9b6a4] hover:border-[#d82f1e] hover:text-[#d82f1e] transition-all"><span class="material-symbols-outlined">attach_file</span><input id="ai-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" class="hidden" /></label>` : ''}
         <textarea id="ai-input" rows="1" maxlength="4000" placeholder="Escribí tu pregunta…" class="ing-input flex-1 resize-none max-h-40" autocomplete="off"></textarea>
         <button id="ai-send" type="submit" class="ing-btn-primary flex items-center gap-2 shrink-0"></button>
       </form>
@@ -295,6 +340,7 @@ export async function mount(el) {
   input.addEventListener('input', () => { input.style.height = ''; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; });
   el.querySelector('#ai-new').addEventListener('click', () => newConversation(el));
   el.querySelector('#ai-usage').addEventListener('click', openUsageModal);
+  el.querySelector('#ai-file')?.addEventListener('change', (ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; void uploadInvoice(el, f); });
   paintComposer(el); paintMessages(el);
 
   // ¿Está configurada la clave en el servidor?

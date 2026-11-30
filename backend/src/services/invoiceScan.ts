@@ -4,6 +4,7 @@ import { env } from '../config.js';
 import { prisma } from '../db.js';
 import { getPurchaseDocumentBuffer } from '../storage/documents.js';
 import { AppError } from '../utils/errors.js';
+import { recordUsage } from './aiUsage.js';
 
 // Shape forzado de la salida de Claude (tool use).
 const lineSchema = z.object({
@@ -93,8 +94,13 @@ export type ScanResult = {
  * líneas extraídas. Robusto: sin API key → 503 controlado; cualquier error de la
  * API → scanStatus 'failed' con lines vacío (nunca 500 pelado). No persiste nada.
  */
-export async function scanInvoice(purchaseId: string, documentId: string): Promise<ScanResult> {
-  if (!env.ANTHROPIC_API_KEY) {
+export async function scanInvoice(purchaseId: string, documentId: string, actor?: { id: string; name?: string }): Promise<ScanResult> {
+  // Si está cargada la clave del asistente (ANTHROPIC_CHAT_API_KEY) se usa esa, con su modelo,
+  // y el gasto entra en el medidor. Si no, la clave/modelo propios del escaneo, como antes.
+  const useChat = !!env.ANTHROPIC_CHAT_API_KEY;
+  const apiKey = useChat ? env.ANTHROPIC_CHAT_API_KEY : env.ANTHROPIC_API_KEY;
+  const model = useChat ? env.ANTHROPIC_CHAT_MODEL : env.ANTHROPIC_MODEL;
+  if (!apiKey) {
     throw new AppError(503, 'Escaneo IA no disponible: falta ANTHROPIC_API_KEY', 'SCAN_UNAVAILABLE');
   }
   const doc = await prisma.purchaseDocument.findUnique({ where: { id: documentId } });
@@ -116,13 +122,15 @@ export async function scanInvoice(purchaseId: string, documentId: string): Promi
     : { type: 'image' as const, source: { type: 'base64' as const, media_type: (doc.contentType || 'image/jpeg') as any, data: b64 } };
 
   try {
-    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 60_000 });
+    const client = new Anthropic({ apiKey, timeout: 180_000 });
     const resp = await client.messages.create({
-      model: env.ANTHROPIC_MODEL,
-      max_tokens: 4096,
+      model,
+      max_tokens: 16000,
       system: SYSTEM,
       tools: [TOOL],
-      tool_choice: { type: 'tool', name: 'extract_invoice' },
+      // Los modelos actuales (Opus 5.5) no aceptan forzar la herramienta: va en automático y
+      // la instrucción del sistema pide devolver siempre el resultado por extract_invoice.
+      ...(useChat ? { tool_choice: { type: 'auto' as const }, output_config: { effort: 'medium' as const } } : { tool_choice: { type: 'tool' as const, name: 'extract_invoice' } }),
       messages: [{
         role: 'user',
         content: [
@@ -132,6 +140,12 @@ export async function scanInvoice(purchaseId: string, documentId: string): Promi
       }],
     });
 
+    if (useChat) {
+      void recordUsage({ id: actor?.id ?? 'scan', name: actor?.name ?? '' }, [{
+        model: resp.model || model, input: resp.usage?.input_tokens ?? 0, cacheRead: resp.usage?.cache_read_input_tokens ?? 0,
+        cacheWrite: resp.usage?.cache_creation_input_tokens ?? 0, output: resp.usage?.output_tokens ?? 0,
+      }]);
+    }
     const toolUse = resp.content.find((c: any) => c.type === 'tool_use') as any;
     if (!toolUse) return { scanStatus: 'failed', lines: [] };
 
@@ -157,7 +171,8 @@ export async function scanInvoice(purchaseId: string, documentId: string): Promi
       supplierName: parsed.data.supplierName ?? null,
       lines,
     };
-  } catch (err) {
+  } catch (err: any) {
+    console.warn('[invoiceScan] falló el escaneo:', err?.status ?? '', err?.message);
     // Falla de la API (red, rate limit, modelo): devolvemos failed para que el
     // operador cargue manual. No propagamos 500.
     return { scanStatus: 'failed', lines: [] };

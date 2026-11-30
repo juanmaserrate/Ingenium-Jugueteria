@@ -924,6 +924,8 @@ model PurchaseItem {
   receivedAt       DateTime? @map("received_at")                  // copia de Purchase.receivedAt
   tnConfig         Json?     @map("tn_config")
   publishTn        Boolean   @default(false) @map("publish_tn")
+  publishMl        Boolean   @default(false) @map("publish_ml")      // publicar en Mercado Libre al recibir (solo productos nuevos)
+  mlTitle          String?   @map("ml_title")                        // título descriptivo para ML (máx. 60)
   createdProductId String?   @map("created_product_id")
   createdAt        DateTime  @default(now()) @map("created_at")
 

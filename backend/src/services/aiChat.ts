@@ -3,7 +3,7 @@ import { prisma } from '../db.js';
 import { env } from '../config.js';
 import { AppError } from '../utils/errors.js';
 import { randomId } from '../utils/crypto.js';
-import { AI_TOOLS, runAiTool, toolLabel, type ToolCtx } from './aiTools.js';
+import { toolsFor, runAiTool, toolLabel, type ToolCtx } from './aiTools.js';
 import { recordUsage, type CallUsage } from './aiUsage.js';
 
 // Chat de IA del sistema ("Asistente"). Usa la API de Claude (Messages API) con su propia
@@ -29,6 +29,9 @@ const KV = 'ai_chats';
 const MAX_STEPS = 8;            // idas y vueltas de herramientas por pregunta
 const MAX_MESSAGES = 120;       // tope de la conversación guardada
 const CONTEXT_TAG = '<contexto>';
+const ATTACH_TAG = '<adjunto>';
+
+export type ChatAttachment = { purchaseId: string; documentId: string; filename: string };
 
 export const aiChatEnabled = () => !!env.ANTHROPIC_CHAT_API_KEY;
 
@@ -57,7 +60,7 @@ export async function conversationTranscript(id: string, userId: string) {
     const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content as any[]);
     const text = blocks
       .filter((b) => b?.type === 'text' && typeof b.text === 'string' && !b.text.startsWith(CONTEXT_TAG))
-      .map((b) => b.text).join('\n\n').trim();
+      .map((b) => (b.text.startsWith(ATTACH_TAG) ? `📎 ${(b.text.match(/factura "([^"]*)"/)?.[1]) ?? 'Factura adjunta'}` : b.text)).join('\n\n').trim();
     if (!text) continue;
     const last = out[out.length - 1];
     if (m.role === 'assistant' && last?.role === 'assistant') last.text += `\n\n${text}`;
@@ -72,8 +75,10 @@ Para qué estás: responder preguntas sobre el negocio con los datos reales del 
 
 Datos del sistema:
 - Tenés herramientas para consultar ventas, productos vendidos, productos del inventario y stock. Cada vez que la respuesta dependa de un número del negocio, consultalo con una herramienta: nunca estimes ni inventes ventas, precios o stock. Si una herramienta no devuelve lo que hace falta, decí qué dato no pudiste obtener.
-- Solo podés leer. No podés cargar ventas, cambiar precios ni tocar stock; si te piden una acción así, explicá en qué pantalla del sistema se hace (POS, Ventas, Inventario, Compras, Caja, Señas, Clientes, Reportes, Configuración).
+- Salvo armar el borrador de una compra a partir de una factura, solo podés leer. No podés cargar ventas, cambiar precios ni sumar o corregir stock; si te piden una acción así, explicá en qué pantalla del sistema se hace (POS, Ventas, Inventario, Compras, Caja, Señas, Clientes, Reportes, Configuración).
 - Las fechas de las herramientas van en formato AAAA-MM-DD, en hora de Argentina. Cada mensaje del usuario trae la fecha y hora actual: usala para resolver "hoy", "ayer", "esta semana" o "este mes". La semana empieza el lunes.
+- Facturas de proveedor (solo el administrador): cuando el mensaje trae un bloque <adjunto>, el usuario subió una factura. Leela con leer_factura y después guardala con guardar_compra, en ese orden y sin pedir permiso entre medio, salvo que la lectura tenga dudas serias (por ejemplo, la mitad de las líneas sin costo). Usá las cantidades y los costos tal como salen de la factura; no los corrijas por tu cuenta. Para cada producto nuevo escribí un nombre claro y un título para Mercado Libre. guardar_compra deja la compra como borrador en Compras: el stock no se suma hasta que una persona la reciba ahí. Al terminar contá cuántas líneas cargaste, cuántos productos ya estaban y cuántos son nuevos, el costo total, las líneas en las que tengas dudas (confianza baja, sin código de barras, costo raro frente al actual) y cuál es el paso siguiente. Si el usuario te pide cambios (otro margen, otro reparto, sacar una línea), volvé a llamar a guardar_compra con todas las líneas corregidas.
+- Qué se publica lo decide el sistema con esta regla: un producto que ya está en el sistema no se publica (solo recibe stock); un producto nuevo queda marcado para publicarse en Tienda Nube y en Mercado Libre cuando se reciba la compra. Explicalo así si te preguntan.
 - Si el usuario es encargado de una sucursal, las ventas que ves son solo las de su sucursal y no hay datos de costos ni de ganancias: si pregunta por eso, decile que esa información la ve el administrador.
 
 Cómo responder:
@@ -102,6 +107,7 @@ export async function runChatTurn(opts: {
   user: { userId: string; role: string; branchId: string };
   conversationId?: string;
   message: string;
+  attachments?: ChatAttachment[];
   emit: ChatEmit;
   signal: AbortSignal;
 }): Promise<void> {
@@ -113,7 +119,14 @@ export async function runChatTurn(opts: {
     prisma.user.findUnique({ where: { id: user.userId }, select: { name: true } }),
     loadConversation(opts.conversationId, user.userId),
   ]);
-  const ctx: ToolCtx = { role: user.role, branchId: user.branchId, branches };
+  const ctx: ToolCtx = { role: user.role, branchId: user.branchId, branches, userId: user.userId, userName: dbUser?.name ?? '' };
+  const tools = toolsFor(ctx);
+  // Facturas adjuntas: van como una nota con los identificadores (el archivo no entra en la
+  // conversación; lo lee la herramienta leer_factura).
+  const attachBlocks = (opts.attachments ?? []).map((a) => ({
+    type: 'text' as const,
+    text: `${ATTACH_TAG}El usuario adjuntó la factura "${a.filename.replace(/["<>]/g, '')}". compra_id="${a.purchaseId}" documento_id="${a.documentId}"</adjunto>`,
+  }));
   const now = new Date().toISOString();
   const conv: Conversation = existing ?? { id: randomId(), userId: user.userId, createdAt: now, updatedAt: now, messages: [], usage: { input: 0, output: 0 } };
   if (conv.messages.length >= MAX_MESSAGES) {
@@ -124,7 +137,7 @@ export async function runChatTurn(opts: {
   // la conversación queda como estaba y se puede volver a preguntar).
   const messages: Msg[] = [
     ...conv.messages,
-    { role: 'user', content: [{ type: 'text', text: nowContext() }, { type: 'text', text: opts.message }] },
+    { role: 'user', content: [{ type: 'text', text: nowContext() }, ...attachBlocks, { type: 'text', text: opts.message }] },
   ];
 
   const client = new Anthropic({ apiKey: env.ANTHROPIC_CHAT_API_KEY });
@@ -147,7 +160,7 @@ export async function runChatTurn(opts: {
       output_config: { effort: 'medium' },
       cache_control: { type: 'ephemeral' },
       system: [{ type: 'text', text: SYSTEM }, { type: 'text', text: userBlock(dbUser?.name ?? '', ctx) }],
-      tools: AI_TOOLS as any,
+      tools: tools as any,
       messages,
     }, { signal });
 

@@ -32,6 +32,8 @@ const itemSchema = z.object({
   qtyBanfield: z.number().optional(),
   tnConfig: z.any().optional(),
   publishTn: z.boolean().optional(),
+  publishMl: z.boolean().optional(),
+  mlTitle: z.string().max(200).nullable().optional(),
 });
 
 const headerSchema = z.object({
@@ -117,7 +119,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
   app.post('/purchases/:id/scan', { preHandler: requireRole('admin') }, async (req) => {
     const { id } = req.params as { id: string };
     const { documentId } = z.object({ documentId: z.string() }).parse(req.body);
-    return scanInvoice(id, documentId);
+    return scanInvoice(id, documentId, { id: req.user.userId });
   });
 
   // Auto-match de líneas contra variantes existentes (barcode/SKU). No persiste.

@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { prisma } from '../db.js';
+import { leerFactura, leerFacturaInput, guardarCompra, guardarCompraInput } from './aiPurchaseTools.js';
 
 // Herramientas de SOLO LECTURA que el asistente de IA puede usar para responder con datos
 // reales del sistema (ventas, productos, stock). Ninguna modifica nada.
@@ -11,6 +12,8 @@ import { prisma } from '../db.js';
 export type ToolCtx = {
   role: string;
   branchId: string;
+  userId: string;
+  userName: string;
   branches: Array<{ id: string; name: string }>;
 };
 
@@ -229,7 +232,7 @@ async function resumenInventario(input: z.infer<typeof inventarioInput>, ctx: To
 }
 
 // ---------- registro ----------
-type ToolDef = { tool: Anthropic.Tool; schema: z.ZodTypeAny; run: (input: any, ctx: ToolCtx) => Promise<unknown>; label: string };
+type ToolDef = { tool: Anthropic.Tool; schema: z.ZodTypeAny; run: (input: any, ctx: ToolCtx) => Promise<unknown>; label: string; adminOnly?: boolean };
 
 const dateProps = {
   desde: { type: 'string', description: 'Primer día del período, AAAA-MM-DD (hora de Argentina).' },
@@ -310,9 +313,63 @@ const DEFS: ToolDef[] = [
       input_schema: { type: 'object', properties: { sucursal: dateProps.sucursal } },
     },
   },
+  // ---- Facturas de proveedor (solo administrador). Arman un BORRADOR en Compras; no suman stock. ----
+  {
+    label: 'Leyendo la factura', adminOnly: true,
+    schema: leerFacturaInput, run: (input, ctx) => leerFactura(input, ctx),
+    tool: {
+      name: 'leer_factura',
+      description: 'Lee una factura de proveedor que el usuario adjuntó en el chat y devuelve sus líneas: nombre, cantidad, costo unitario sin IVA, código de barras, código del proveedor, precio sugerido y, si el producto ya está en el sistema, su nombre, costo y precio actuales. Usala apenas el usuario adjunta una factura; los identificadores vienen en el bloque <adjunto> del mensaje.',
+      eager_input_streaming: true,
+      input_schema: {
+        type: 'object',
+        properties: { compra_id: { type: 'string', description: 'compra_id del bloque <adjunto>.' }, documento_id: { type: 'string', description: 'documento_id del bloque <adjunto>.' } },
+        required: ['compra_id', 'documento_id'],
+      },
+    },
+  },
+  {
+    label: 'Armando la compra', adminOnly: true,
+    schema: guardarCompraInput, run: (input, ctx) => guardarCompra(input, ctx),
+    tool: {
+      name: 'guardar_compra',
+      description: 'Guarda en el módulo Compras, como borrador, la compra de una factura ya leída: proveedor, tipo y número, y una línea por producto con cantidad, costo, precio de venta y reparto entre sucursales. No suma stock: eso pasa cuando una persona la recibe en Compras. El sistema decide solo qué se publica: los productos que ya existen no se publican; los nuevos quedan marcados para Tienda Nube y Mercado Libre. Llamala una sola vez con TODAS las líneas (reemplaza las anteriores).',
+      eager_input_streaming: true,
+      input_schema: {
+        type: 'object',
+        properties: {
+          compra_id: { type: 'string', description: 'compra_id del bloque <adjunto>.' },
+          proveedor: { type: 'string', description: 'Nombre del proveedor como figura en la factura.' },
+          tipo_factura: { type: 'string', enum: ['A', 'B', 'X'] },
+          numero_factura: { type: 'string' },
+          margen_pct: { type: 'number', description: 'Margen sobre el costo para calcular el precio de los productos nuevos sin precio sugerido. Default 100.' },
+          lineas: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                nombre: { type: 'string', description: 'Nombre del producto. Para uno nuevo, un nombre claro y completo (qué es, marca, variante), no la abreviatura de la factura.' },
+                cantidad: { type: 'integer' },
+                costo_unitario: { type: 'number', description: 'Costo neto por unidad, sin IVA.' },
+                barcode: { type: 'string', description: 'Código de barras, solo si figura en la factura.' },
+                sku: { type: 'string', description: 'Código del proveedor, si figura.' },
+                precio_venta: { type: 'number', description: 'Precio de venta. Omitir para usar el precio actual (producto existente) o costo + margen (producto nuevo).' },
+                lomas: { type: 'integer', description: 'Unidades para Lomas. Omitir junto con banfield para repartir mitad y mitad.' },
+                banfield: { type: 'integer', description: 'Unidades para Banfield.' },
+                titulo_ml: { type: 'string', description: 'Solo productos nuevos: título para Mercado Libre de hasta 60 caracteres, descriptivo (tipo de producto + marca + modelo o característica). Un título corto o ambiguo hace que ML dé de baja la publicación.' },
+              },
+              required: ['nombre', 'cantidad', 'costo_unitario'],
+            },
+          },
+        },
+        required: ['compra_id', 'lineas'],
+      },
+    },
+  },
 ];
 
-export const AI_TOOLS: Anthropic.Tool[] = DEFS.map((d) => d.tool);
+// Herramientas disponibles según el rol (las de facturas son solo del administrador).
+export const toolsFor = (ctx: ToolCtx): Anthropic.Tool[] => DEFS.filter((d) => !d.adminOnly || ctx.role === 'admin').map((d) => d.tool);
 export const toolLabel = (name: string) => DEFS.find((d) => d.tool.name === name)?.label ?? 'Consultando el sistema';
 
 // Ejecuta una herramienta pedida por el modelo. Nunca tira: un error vuelve como texto
@@ -320,6 +377,7 @@ export const toolLabel = (name: string) => DEFS.find((d) => d.tool.name === name
 export async function runAiTool(name: string, input: unknown, ctx: ToolCtx): Promise<{ content: string; isError: boolean }> {
   const def = DEFS.find((d) => d.tool.name === name);
   if (!def) return { content: `Herramienta desconocida: ${name}`, isError: true };
+  if (def.adminOnly && ctx.role !== 'admin') return { content: 'Esa acción solo la puede hacer el administrador.', isError: true };
   const parsed = def.schema.safeParse(input);
   if (!parsed.success) {
     return { content: JSON.stringify({ INVALID_JSON: JSON.stringify(input), detalle: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) }), isError: true };

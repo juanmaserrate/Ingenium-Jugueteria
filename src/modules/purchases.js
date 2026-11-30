@@ -185,6 +185,7 @@ function itemToRow(it) {
     qtyBanfield: it.qtyBanfield || 0,
     tnConfig: it.tnConfig || null,
     publishTn: !!it.publishTn,
+    publishMl: !!it.publishMl, mlTitle: it.mlTitle || null,
   };
 }
 
@@ -193,7 +194,7 @@ function newRow(marginPct) {
     id: null, variantId: null, productId: null, matchType: 'new',
     rawName: '', barcode: '', sku: '', qtyOrdered: 1, unitCost: 0,
     marginPct: marginPct ?? 100, salePrice: 0, qtyLomas: 0, qtyBanfield: 0,
-    tnConfig: null, publishTn: false,
+    tnConfig: null, publishTn: false, publishMl: false, mlTitle: null,
   };
 }
 
@@ -636,6 +637,7 @@ function renderRows(el) {
         <button data-tn="${i}" class="px-2 py-1 rounded-full text-xs font-bold ${r.publishTn ? 'bg-[#d82f1e] text-white' : 'bg-gray-100 text-[#7d6c5c]'}" ${readonly ? 'disabled' : ''} title="Publicar en Tienda Nube">
           ${r.publishTn ? 'TN ✓' : 'TN'}
         </button>
+        ${r.variantId ? '' : `<button data-ml="${i}" class="ml-1 px-2 py-1 rounded-full text-xs font-bold ${r.publishMl ? 'bg-[#ffe600] text-[#2d3277]' : 'bg-gray-100 text-[#7d6c5c]'}" ${readonly ? 'disabled' : ''} title="Publicar en Mercado Libre al recibir (producto nuevo). Necesita foto, código de barras y precio de $5.000 o más.${r.mlTitle ? ' Título: ' + String(r.mlTitle).replace(/"/g, '') : ''}">${r.publishMl ? 'ML ✓' : 'ML'}</button>`}
       </td>
       ${readonly ? '' : `<td class="text-right"><button data-del="${i}" class="p-1 hover:bg-red-50 rounded-full"><span class="material-symbols-outlined text-base text-red-500">delete</span></button></td>`}
     </tr>
@@ -672,6 +674,8 @@ function renderRows(el) {
     delBtn?.addEventListener('click', () => { state.rows.splice(idx, 1); renderRows(el); });
     const tnBtn = tr.querySelector('[data-tn]');
     tnBtn?.addEventListener('click', () => openTnForRow(el, idx));
+    // Publicar en Mercado Libre al recibir (solo filas de producto nuevo).
+    tr.querySelector('[data-ml]')?.addEventListener('click', () => { state.rows[idx].publishMl = !state.rows[idx].publishMl; renderRows(el); });
   });
 }
 
@@ -738,6 +742,7 @@ async function savePurchase(el, { silent = false } = {}) {
     marginPct: r.marginPct || 0, salePrice: r.salePrice || 0,
     qtyLomas: Math.trunc(r.qtyLomas) || 0, qtyBanfield: Math.trunc(r.qtyBanfield) || 0,
     tnConfig: r.tnConfig, publishTn: !!r.publishTn,
+    publishMl: !!r.publishMl && !r.variantId, mlTitle: r.mlTitle || null,
   }));
   try {
     if (!p.id) {

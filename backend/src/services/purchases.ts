@@ -26,6 +26,8 @@ export type PurchaseItemInput = {
   qtyBanfield?: number;
   tnConfig?: unknown;
   publishTn?: boolean;
+  publishMl?: boolean;
+  mlTitle?: string | null;
 };
 
 export type PurchaseHeaderInput = {
@@ -138,6 +140,8 @@ export async function updatePurchase(
     qtyBanfield: it.qtyBanfield,
     tnConfig: it.tnConfig,
     publishTn: it.publishTn,
+    publishMl: it.publishMl,
+    mlTitle: it.mlTitle,
   } as PurchaseItemInput));
 
   const { itemsCount, totalCost } = computeTotals(items);
@@ -180,6 +184,8 @@ export async function updatePurchase(
             qtyBanfield: Math.max(0, Math.trunc(Number(it.qtyBanfield) || 0)),
             tnConfig: (it.tnConfig ?? null) as any,
             publishTn: !!it.publishTn,
+            publishMl: !!it.publishMl,
+            mlTitle: it.mlTitle ? String(it.mlTitle).trim().slice(0, 60) || null : null,
           },
         });
       }
@@ -351,6 +357,8 @@ export async function receivePurchase(id: string, userId?: string) {
 
   const receivedAt = new Date();
   const affectedVariantIds = new Set<string>();
+  // Productos NUEVOS marcados para publicar en Mercado Libre (se lanzan al final).
+  const forMl: Array<{ productId: string; name: string; title: string | null }> = [];
 
   for (const item of purchase.items) {
     if (item.receivedAt) {
@@ -441,6 +449,7 @@ export async function receivePurchase(id: string, userId?: string) {
         where: { id: item.id },
         data: { receivedAt, createdProductId: created.id, variantId },
       });
+      if (item.publishMl) forMl.push({ productId: created.id, name: item.rawName, title: item.mlTitle ?? null });
     }
   }
 
@@ -462,5 +471,13 @@ export async function receivePurchase(id: string, userId?: string) {
     after: updated,
     description: `Compra #${purchase.number} recibida (${purchase.items.length} items, stock impactado)`,
   });
+  // Publicación en Mercado Libre de los productos nuevos marcados. Va después de recibir y
+  // es best-effort: si falla, la compra queda recibida igual y se avisa en la campana.
+  if (forMl.length) {
+    try {
+      const { publishNewProductsToMl } = await import('./purchaseMl.js');
+      void publishNewProductsToMl(purchase.number, forMl).catch((err) => console.warn('[compras] publicación en ML:', err?.message));
+    } catch (err: any) { console.warn('[compras] publicación en ML:', err?.message); }
+  }
   return getPurchase(id);
 }
