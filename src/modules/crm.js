@@ -27,15 +27,23 @@ const state = loadFilter('crm', {
 
 export async function mount(el) { await render(el); }
 
-async function render(el) {
-  // Clientes y ventas del backend (fuente de verdad, compartida con el POS).
-  const [customers, sales] = await Promise.all([
-    api('/api/customers').catch(() => []),
-    api('/api/sales?status=confirmed&limit=5000').catch(() => []),
-  ]);
-  // Clientes que quedaron guardados SOLO en esta PC (creados antes de migrar el
-  // módulo al servidor). Se ofrecen para importar al backend.
-  const localCustomers = (await getAll('customers').catch(() => [])) || [];
+// Datos ya traídos del servidor. Al escribir en el buscador se vuelve a dibujar con esto (sin
+// pedir todo de nuevo en cada letra); se recarga al entrar y después de crear/editar/borrar.
+let cache = null;
+
+async function render(el, reload = true) {
+  if (reload || !cache) {
+    // Clientes y ventas del backend (fuente de verdad, compartida con el POS).
+    const [customers, sales] = await Promise.all([
+      api('/api/customers').catch(() => []),
+      api('/api/sales?status=confirmed&limit=5000').catch(() => []),
+    ]);
+    // Clientes que quedaron guardados SOLO en esta PC (creados antes de migrar el
+    // módulo al servidor). Se ofrecen para importar al backend.
+    const localCustomers = (await getAll('customers').catch(() => [])) || [];
+    cache = { customers, sales, localCustomers };
+  }
+  const { customers, sales, localCustomers } = cache;
   const q = state.search.toLowerCase();
   const thisMonth = new Date().getMonth() + 1;
   const list = (customers || []).filter(c => {
@@ -119,8 +127,22 @@ async function render(el) {
     </div>
   `;
 
-  el.querySelector('#cr-q').addEventListener('input', (ev) => { state.search = ev.target.value; saveFilter('crm', state); render(el); });
-  el.querySelector('#cr-bd').addEventListener('change', (ev) => { state.onlyBirthdayThisMonth = ev.target.checked; saveFilter('crm', state); render(el); });
+  // Buscador: se redibuja la lista con lo ya cargado y se devuelve el cursor al buscador, en el
+  // mismo lugar (antes cada letra recargaba todo y el campo perdía el foco).
+  const onSearch = (ev) => {
+    if (ev.isComposing) return; // acento a medio escribir: se espera a que termine
+    state.search = ev.target.value; saveFilter('crm', state);
+    const pos = ev.target.selectionStart;
+    render(el, false).then(() => {
+      const q = el.querySelector('#cr-q');
+      if (!q) return;
+      q.focus();
+      try { q.setSelectionRange(pos, pos); } catch { /* noop */ }
+    });
+  };
+  el.querySelector('#cr-q').addEventListener('input', onSearch);
+  el.querySelector('#cr-q').addEventListener('compositionend', onSearch);
+  el.querySelector('#cr-bd').addEventListener('change', (ev) => { state.onlyBirthdayThisMonth = ev.target.checked; saveFilter('crm', state); render(el, false); });
   el.querySelector('#cr-new').addEventListener('click', () => editCustomer(el, null));
   el.querySelector('#cr-sena').addEventListener('click', () => newSena(el));
   el.querySelector('#cr-migrate')?.addEventListener('click', (ev) => migrateLocalCustomers(el, localCustomers, ev.currentTarget));
