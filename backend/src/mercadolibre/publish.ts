@@ -206,7 +206,12 @@ async function publishProductCore(input: PublishInput): Promise<any> {
     if (!have.has('GTIN')) {
       // El código de barras real puede estar en el barcode de la variante, en su código o (lo
       // más común en este inventario) en el CÓDIGO del producto cuando tiene una sola variante.
-      const gtin = [forVariant?.barcode, forVariant?.code, allVariants.length === 1 ? product.code : null]
+      // Con varias variantes (colores de un mismo artículo, ej. inflables Bestway) el código del
+      // producto también sirve si NINGUNA variante tiene un código de barras propio: es el EAN
+      // del fabricante para todo el surtido. Sin esto ML rechazaba esas publicaciones por GTIN.
+      const ownGtin = (v: any) => [v?.barcode, v?.code].some((x) => isValidGtin(String(x ?? '').trim()));
+      const productCodeOk = allVariants.length === 1 || !allVariants.some(ownGtin);
+      const gtin = [forVariant?.barcode, forVariant?.code, productCodeOk ? product.code : null]
         .map((x) => String(x ?? '').trim()).find((x) => isValidGtin(x));
       if (gtin) put('GTIN', gtin);
       else if (!have.has('EMPTY_GTIN_REASON')) {
