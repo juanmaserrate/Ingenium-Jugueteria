@@ -568,6 +568,7 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
         coverIndex: z.number().int().min(0).max(20).optional(),
         dropIndexes: z.array(z.number().int().min(0).max(20)).max(20).optional(),
         attributes: z.array(z.object({ id: z.string().max(60), value_name: z.string().max(200) })).max(20).optional(),
+        description: z.string().min(10).max(5000).optional(),
       })).min(1).max(50) }).parse(req.body ?? {});
       const { requireMlClient } = await import('../mercadolibre/client.js');
       const { mlErrorText } = await import('../mercadolibre/repairPure.js');
@@ -592,7 +593,10 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
             body.pictures = order.map((o) => ({ id: o.p.id }));
           }
           if (x.attributes?.length) body.attributes = x.attributes;
-          if (!Object.keys(body).length && !famChanged) { out.push({ itemId: x.itemId, ok: true, detail: 'Sin cambios' }); continue; }
+          // Descripción propia para Mercado Libre (texto plano), distinta de la del sistema.
+          let descChanged = false;
+          if (x.description) { await ml.setItemDescription(x.itemId, x.description); descChanged = true; }
+          if (!Object.keys(body).length && !famChanged) { out.push({ itemId: x.itemId, ok: true, detail: descChanged ? 'Cambiado: descripción' : 'Sin cambios' }); continue; }
           if (Object.keys(body).length) await ml.updateItem(x.itemId, body);
           const after: any = await ml.getItem(x.itemId).catch(() => null);
           out.push({ itemId: x.itemId, ok: true, detail: `Cambiado: ${[...(famChanged ? ['título'] : []), ...Object.keys(body)].join(', ')}`, status: after?.status ?? null, sub: after?.sub_status ?? null, title: after?.title ?? null });
