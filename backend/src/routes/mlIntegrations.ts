@@ -601,6 +601,32 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       }
       return out;
     });
+    // Eliminar del panel de ML publicaciones viejas que ML finalizó y que ya NO están vinculadas a
+    // ningún producto del sistema (fueron reemplazadas por una publicación nueva). Solo toca las
+    // que están 'closed'; nunca una activa, pausada, en revisión o vinculada. dryRun no borra.
+    r.post('/ml-mass/delete-dead', adminOnly, async (req) => {
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(40), dryRun: z.boolean().optional() }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const { mlErrorText } = await import('../mercadolibre/repairPure.js');
+      const ml = await requireMlClient();
+      const out: Array<{ itemId: string; result: 'deleted' | 'preview' | 'skipped' | 'failed'; detail: string; title?: string }> = [];
+      for (const itemId of b.itemIds) {
+        try {
+          const linked = (await prisma.variantMeliMapping.count({ where: { mlItemId: itemId } })) + (await prisma.productMeliMapping.count({ where: { mlItemId: itemId } }));
+          if (linked) { out.push({ itemId, result: 'skipped', detail: 'Está vinculada a un producto del sistema' }); continue; }
+          const it: any = await ml.getItem(itemId);
+          const title = String(it?.title ?? '');
+          if (it?.deleted) { out.push({ itemId, result: 'skipped', detail: 'Ya estaba eliminada', title }); continue; }
+          if (it?.status !== 'closed') { out.push({ itemId, result: 'skipped', detail: `Estado ${it?.status}: no se toca`, title }); continue; }
+          if (b.dryRun) { out.push({ itemId, result: 'preview', detail: 'Se eliminaría', title }); continue; }
+          await ml.updateItem(itemId, { deleted: true });
+          out.push({ itemId, result: 'deleted', detail: 'Eliminada', title });
+        } catch (err: any) {
+          out.push({ itemId, result: 'failed', detail: mlErrorText(err).slice(0, 200) });
+        }
+      }
+      return out;
+    });
     // Qué categoría le asigna Mercado Libre a cada título (su clasificador). Sirve para probar un
     // título antes de publicar: si ML lo manda a otra categoría, la puede dar de baja. Solo lee.
     r.post('/ml-mass/predict-titles', adminOnly, async (req) => {
