@@ -505,6 +505,7 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
         extraAttrsByProduct: z.record(z.array(attr).max(20)).optional(),
         minPrice: z.number().min(0).optional(),
         titleByProduct: z.record(z.string().min(5).max(60)).optional(),
+        catalogByProduct: z.record(z.string().regex(/^MLA\d+$/)).optional(),
       }).parse(req.body ?? {});
       return startPublishChosen(b);
     });

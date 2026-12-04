@@ -85,6 +85,10 @@ export type PublishInput = {
   familyName?: string;
   pictures?: string[]; // URLs extra (p.ej. fotos de TN que no están locales)
   attributes?: Array<{ id: string; value_name: string }>; // atributos obligatorios de la categoría
+  // Publicar DIRECTO en una ficha del catálogo de ML (como los demás vendedores del mismo
+  // producto): título, fotos y datos salen de la ficha, así el clasificador no la da de baja
+  // por "categoría incorrecta". Solo como publicación simple (variante default).
+  catalogProductId?: string;
 };
 
 // Publica un producto. La categoría sale, en orden, de: la que mande el form → la mapeada
@@ -175,7 +179,7 @@ async function publishProductCore(input: PublishInput): Promise<any> {
 
   // Fotos (local o, en su defecto, de TN). ML rechaza sin al menos una.
   const picUrls = await resolvePictures(product, input.pictures || []);
-  if (!picUrls.length) {
+  if (!picUrls.length && !input.catalogProductId) {
     return { error: 'no_picture', message: 'El producto no tiene foto. Subí una imagen al producto o publicalo primero en Tienda Nube.' };
   }
   const pictures = picUrls.map((url) => ({ source: url }));
@@ -246,7 +250,7 @@ async function publishProductCore(input: PublishInput): Promise<any> {
       id: a.id, name: a.name, valueType: a.value_type,
       values: (a.values || []).slice(0, 40).map((v: any) => ({ id: v.id, name: v.name })),
     }));
-  if (missing.length) {
+  if (missing.length && !input.catalogProductId) {
     return { error: 'missing_attributes', missing, categoryId, familyName: input.familyName || title };
   }
 
@@ -325,7 +329,7 @@ async function publishProductCore(input: PublishInput): Promise<any> {
   // A) Variaciones agrupadas de ML (una publicación con `title` + variations[]). Son
   //    INCOMPATIBLES con family_name. Solo en categorías no-catálogo (casi nunca en juguetería).
   // =========================================================================================
-  if (varyMode && !completing) {
+  if (varyMode && !completing && !input.catalogProductId) {
     const variationBuild: Array<{ variantId: string; value: string }> = [];
     const variations: any[] = [];
     for (const v of allVariants) {
@@ -377,7 +381,7 @@ async function publishProductCore(input: PublishInput): Promise<any> {
   // =========================================================================================
   const valued = allVariants.map((v) => ({ v, val: variantValue(v) })).filter((x) => x.val);
   const canFanOut = allVariants.length > 1 && valued.length >= 2 && new Set(valued.map((x) => x.val)).size >= 2;
-  if (canFanOut) {
+  if (canFanOut && !input.catalogProductId) {
     const items: Array<{ variantId: string; itemId: string; value: string; permalink: string | null }> = [];
     const failed: Array<{ variantId: string; value: string; error: any }> = [];
     const noStock: string[] = []; // variantes sin stock: ML no deja crear una publicación en cero
@@ -432,10 +436,18 @@ async function publishProductCore(input: PublishInput): Promise<any> {
   // C) Item simple: una sola variante (o sin dimensión distintiva) → family_name = nombre.
   // =========================================================================================
   {
-    const r = await createWithLtFallback(() => ({
-      ...basePayload, attributes: buildAttributes(input.familyName || title),
-      family_name: input.familyName || title, price: Number(price), available_quantity: Math.max(0, Math.round(quantity)),
-    }));
+    const r = await createWithLtFallback(() => (input.catalogProductId
+      ? {
+        site_id: SITE, category_id: categoryId, currency_id: 'ARS', buying_mode: 'buy_it_now',
+        condition: input.condition || 'new', sale_terms: STORE_SALE_TERMS,
+        catalog_product_id: input.catalogProductId, catalog_listing: true,
+        attributes: buildAttributes(input.familyName || title).filter((a: any) => /^(SELLER_PACKAGE_|GTIN$|EMPTY_GTIN_REASON$|SELLER_SKU$)/.test(a.id)),
+        price: Number(price), available_quantity: Math.max(0, Math.round(quantity)),
+      }
+      : {
+        ...basePayload, attributes: buildAttributes(input.familyName || title),
+        family_name: input.familyName || title, price: Number(price), available_quantity: Math.max(0, Math.round(quantity)),
+      }));
     if (!r.created) return { error: 'ml_rejected', details: r.error?.response?.data ?? r.error?.message };
     const itemId = String(r.created.id);
     await applyDescription(itemId);

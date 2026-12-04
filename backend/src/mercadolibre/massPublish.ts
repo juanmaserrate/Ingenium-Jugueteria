@@ -91,6 +91,8 @@ export async function dimensionsFor(p: Dims & { tnMapping?: { tnProductId: strin
 export type PublishOneOpts = { listingTypeId: string; pricing: 'target' | 'factor'; priceFactor: number; minPrice?: number; requireSpecific?: boolean; categoryId?: string;
   // Título para Mercado Libre distinto del nombre del producto (máx. 60).
   title?: string;
+  // Publicar directo en esta ficha del catálogo de ML (ver publish.ts).
+  catalogProductId?: string;
   // Datos obligatorios que el sistema no tiene (ej. Género): por categoría de ML o por producto.
   extraAttrs?: Record<string, ExtraAttr[]>; extraAttrsByProduct?: Record<string, ExtraAttr[]> };
 export type ExtraAttr = { id: string; value_name: string };
@@ -139,7 +141,7 @@ export async function publishOne(productId: string, o: PublishOneOpts, holder: P
     // ML exige peso y medidas del paquete en toda publicación.
     const catForAttrs = o.extraAttrs ? (o.categoryId || (await resolveMlCategory(productId, p.name)) || '') : '';
     const extra = [...(o.extraAttrsByProduct?.[productId] ?? []), ...(o.extraAttrs?.[catForAttrs] ?? [])];
-    return publishProduct({ productId, listingTypeId: o.listingTypeId, priceFactor: o.priceFactor, priceByBase, attributes: [...packageAttributes(packageFor(dims)), ...extra], strictCategory: !!o.requireSpecific, ...(o.categoryId ? { categoryId: o.categoryId } : {}), ...(o.title ? { title: o.title.slice(0, 60) } : {}) });
+    return publishProduct({ productId, listingTypeId: o.listingTypeId, priceFactor: o.priceFactor, priceByBase, attributes: [...packageAttributes(packageFor(dims)), ...extra], strictCategory: !!o.requireSpecific, ...(o.categoryId ? { categoryId: o.categoryId } : {}), ...(o.title ? { title: o.title.slice(0, 60) } : {}), ...(o.catalogProductId ? { catalogProductId: o.catalogProductId } : {}) });
   };
   // Paquete: lo del producto, o lo de Tienda Nube. Si ML no acepta esas medidas (pasa con
   // valores muy chicos, ej. 15 g / 4×2×2 cm), se reintenta una vez con el paquete estándar.
@@ -325,13 +327,13 @@ export async function startPublish(opts: Partial<MassOptions>) {
   return { started: true, total: queue.length };
 }
 
-type ChosenExtra = { chosen: Record<string, string>; extraAttrs?: Record<string, ExtraAttr[]>; extraAttrsByProduct?: Record<string, ExtraAttr[]>; titles?: Record<string, string> };
+type ChosenExtra = { chosen: Record<string, string>; extraAttrs?: Record<string, ExtraAttr[]>; extraAttrsByProduct?: Record<string, ExtraAttr[]>; titles?: Record<string, string>; catalog?: Record<string, string> };
 
 // Publica una lista puntual de productos: con la categoría elegida a mano para cada uno (si
 // viene) y con los datos obligatorios que se indiquen. No depende del análisis.
 // titleByProduct: título descriptivo para Mercado Libre (ML clasifica por el título: uno corto o ambiguo
 // hace que la dé de baja por "categoría incorrecta"; ver repair.ts).
-export async function startPublishChosen(input: { categoryByProduct?: Record<string, string>; productIds?: string[]; extraAttrs?: Record<string, ExtraAttr[]>; extraAttrsByProduct?: Record<string, ExtraAttr[]>; minPrice?: number; titleByProduct?: Record<string, string> }) {
+export async function startPublishChosen(input: { categoryByProduct?: Record<string, string>; productIds?: string[]; extraAttrs?: Record<string, ExtraAttr[]>; extraAttrsByProduct?: Record<string, ExtraAttr[]>; minPrice?: number; titleByProduct?: Record<string, string>; catalogByProduct?: Record<string, string> }) {
   if (job?.status === 'running') return { started: false, reason: 'Ya hay un proceso corriendo' };
   const chosen = input.categoryByProduct ?? {};
   const ids = [...new Set([...Object.keys(chosen), ...(input.productIds ?? [])])];
@@ -343,7 +345,7 @@ export async function startPublishChosen(input: { categoryByProduct?: Record<str
   job = { ...newJob('publish', queue.length), options: { limit: null, pricing: 'target', priceFactor: 1, minPrice, listingTypeId: 'gold_special' } };
   stopRequested = false;
   const mine = job;
-  void runPublish(mine, queue, { chosen, extraAttrs: input.extraAttrs, extraAttrsByProduct: input.extraAttrsByProduct, titles: input.titleByProduct }).catch((err) => {
+  void runPublish(mine, queue, { chosen, extraAttrs: input.extraAttrs, extraAttrsByProduct: input.extraAttrsByProduct, titles: input.titleByProduct, catalog: input.catalogByProduct }).catch((err) => {
     mine.status = 'error'; mine.finishedAt = new Date().toISOString();
     mine.message = `La publicación se cortó: ${err?.message ?? 'error'}`;
     void kvSet(KV.report, mine);
@@ -371,6 +373,7 @@ async function runPublish(j: Job, queue: MassAnalysis['ready'], extra?: ChosenEx
         listingTypeId, pricing, priceFactor, minPrice, requireSpecific: true,
         categoryId: extra?.chosen[item.productId], extraAttrs: extra?.extraAttrs, extraAttrsByProduct: extra?.extraAttrsByProduct,
         ...(extra?.titles?.[item.productId] ? { title: extra.titles[item.productId] } : {}),
+        ...(extra?.catalog?.[item.productId] ? { catalogProductId: extra.catalog[item.productId] } : {}),
       }, holder);
       storePrice = one.storePrice;
       // Los baratos no se publican sueltos: el costo fijo de ML se come la ganancia.
