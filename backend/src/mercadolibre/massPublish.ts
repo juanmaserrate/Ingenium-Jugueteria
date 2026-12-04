@@ -122,7 +122,7 @@ export async function publishOne(productId: string, o: PublishOneOpts, holder: P
   }
   let mlPrice: number | undefined;
   // Un intento = calcular el precio para ese paquete y publicar.
-  const attempt = async (dims: Dims, noPackage = false) => {
+  const attempt = async (dims: Dims) => {
     let priceByBase: Record<string, number> | undefined;
     if (o.pricing === 'target') {
       const ctx = await pricingCtxOf(holder, o.listingTypeId);
@@ -141,16 +141,15 @@ export async function publishOne(productId: string, o: PublishOneOpts, holder: P
     // ML exige peso y medidas del paquete en toda publicación.
     const catForAttrs = o.extraAttrs ? (o.categoryId || (await resolveMlCategory(productId, p.name)) || '') : '';
     const extra = [...(o.extraAttrsByProduct?.[productId] ?? []), ...(o.extraAttrs?.[catForAttrs] ?? [])];
-    return publishProduct({ productId, listingTypeId: o.listingTypeId, priceFactor: o.priceFactor, priceByBase, attributes: [...(noPackage ? [] : packageAttributes(packageFor(dims))), ...extra], strictCategory: !!o.requireSpecific, ...(o.categoryId ? { categoryId: o.categoryId } : {}), ...(o.title ? { title: o.title.slice(0, 60) } : {}), ...(o.catalogProductId ? { catalogProductId: o.catalogProductId } : {}) });
+    return publishProduct({ productId, listingTypeId: o.listingTypeId, priceFactor: o.priceFactor, priceByBase, attributes: [...extra, ...packageAttributes(packageFor(dims)).filter((a) => !extra.some((e) => e.id === a.id))], strictCategory: !!o.requireSpecific, ...(o.categoryId ? { categoryId: o.categoryId } : {}), ...(o.title ? { title: o.title.slice(0, 60) } : {}), ...(o.catalogProductId ? { catalogProductId: o.catalogProductId } : {}) });
   };
   // Paquete: lo del producto, o lo de Tienda Nube. Si ML no acepta esas medidas (pasa con
   // valores muy chicos, ej. 15 g / 4×2×2 cm), se reintenta una vez con el paquete estándar.
   const dims = await dimensionsFor(p);
   let res = await attempt(dims);
   if (isPackageRejection(res) && !packageFor(dims).assumed) res = await attempt({});
-  // En una ficha de catálogo ML conoce las medidas reales del producto: si las nuestras (o las
-  // estándar) le quedan chicas, se publica sin informar el paquete y usa las de la ficha.
-  if (isPackageRejection(res) && o.catalogProductId) res = await attempt({}, true);
+  // (En una ficha de catálogo ML compara el paquete con las medidas de la ficha: si le queda
+  // chico, se pasa el paquete real en extraAttrsByProduct, que tiene prioridad.)
   return { res, storePrice, mlPrice };
 }
 
