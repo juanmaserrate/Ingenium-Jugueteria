@@ -142,6 +142,8 @@ export class MlClient {
   validateItem(data: any) { return this.req({ method: 'post', url: '/items/validate', data }); }
   getCategoryAttributes(categoryId: string) { return this.req({ method: 'get', url: `/categories/${categoryId}/attributes` }); }
   setItemDescription(itemId: string, plainText: string) { return this.req({ method: 'post', url: `/items/${itemId}/description`, data: { plain_text: plainText } }); }
+  // Reemplaza la descripción de una publicación que ya tiene una (POST falla en ese caso).
+  replaceItemDescription(itemId: string, plainText: string) { return this.req({ method: 'put', url: `/items/${itemId}/description`, params: { api_version: 2 }, data: { plain_text: plainText } }); }
 
   // --- Órdenes ---
   getOrder(orderId: string) { return this.req({ method: 'get', url: `/orders/${orderId}` }); }

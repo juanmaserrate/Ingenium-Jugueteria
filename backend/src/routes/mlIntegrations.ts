@@ -595,7 +595,11 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
           if (x.attributes?.length) body.attributes = x.attributes;
           // Descripción propia para Mercado Libre (texto plano), distinta de la del sistema.
           let descChanged = false;
-          if (x.description) { await ml.setItemDescription(x.itemId, x.description); descChanged = true; }
+          if (x.description) {
+            try { await ml.replaceItemDescription(x.itemId, x.description); }
+            catch { await ml.setItemDescription(x.itemId, x.description); }
+            descChanged = true;
+          }
           if (!Object.keys(body).length && !famChanged) { out.push({ itemId: x.itemId, ok: true, detail: descChanged ? 'Cambiado: descripción' : 'Sin cambios' }); continue; }
           if (Object.keys(body).length) await ml.updateItem(x.itemId, body);
           const after: any = await ml.getItem(x.itemId).catch(() => null);
