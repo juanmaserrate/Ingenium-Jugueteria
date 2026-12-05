@@ -207,8 +207,9 @@ async function fetchFull() {
   else { _misses = 0; persistFull(); }
 }
 
-async function fetchDelta() {
-  const r = await api(`/api/products/changes?since=${_since}`);
+// `pre`: respuesta ya pedida (al abrir la página sale mientras se lee la copia guardada).
+async function fetchDelta(pre) {
+  const r = await (pre || api(`/api/products/changes?since=${_since}`));
   if (r.full) return fetchFull();
   const changed = [], removed = [];
   for (const p of r.products || []) {
@@ -225,9 +226,20 @@ async function fetchDelta() {
 }
 
 async function runSync() {
-  if (!_raw && !_idbTried) { _idbTried = true; await loadFromIdb(); }
+  let pre = null;
+  if (!_raw && !_idbTried) {
+    _idbTried = true;
+    const meta = await idbMeta();
+    if (meta) {
+      // La consulta de cambios sale YA, mientras se lee la copia guardada (son ~12.000 filas).
+      const p = api(`/api/products/changes?since=${meta.since}`);
+      p.catch(() => null);
+      await loadFromIdb(meta);
+      if (_raw && _since === meta.since) pre = p;
+    }
+  }
   const needFull = !_raw || _deltaOff || !_since || (Date.now() - _fullAt > PC_MAX_AGE_MS);
-  if (needFull) await fetchFull(); else await fetchDelta();
+  if (needFull) await fetchFull(); else await fetchDelta(pre);
   return [..._raw.values()];
 }
 
@@ -308,7 +320,19 @@ function persistDelta(changed, removed) {
     _pcMetaAt = Date.now();
   });
 }
-async function loadFromIdb() {
+const metaOk = (meta) => !!meta && meta.v === PC_VERSION && meta.base === getApiBase() && !!meta.since
+  && Date.now() - meta.fullAt <= PC_MAX_AGE_MS;
+// Datos de la copia guardada (sin las filas), o null si no hay o ya no sirve.
+async function idbMeta() {
+  try {
+    const db = await pcOpen();
+    let meta = null;
+    await pcTx(db, 'readonly', (rs, ms) => { const g = ms.get('meta'); g.onsuccess = () => { meta = g.result || null; }; });
+    return metaOk(meta) ? meta : null;
+  } catch { return null; }
+}
+// Carga la copia guardada, solo si sigue siendo la misma que se vio en `expect`.
+async function loadFromIdb(expect) {
   try {
     const db = await pcOpen();
     let meta = null, rows = [];
@@ -321,8 +345,7 @@ async function loadFromIdb() {
         a.onsuccess = () => { rows = a.result || []; };
       };
     });
-    if (!meta || meta.v !== PC_VERSION || meta.base !== getApiBase() || !meta.since) return;
-    if (Date.now() - meta.fullAt > PC_MAX_AGE_MS || !rows.length) return;
+    if (!metaOk(meta) || meta.since !== expect.since || meta.fullAt !== expect.fullAt || !rows.length) return;
     const byId = new Map(rows.map((r) => [r.id, r]));
     const map = new Map();
     for (const id of meta.order || []) { const r = byId.get(id); if (r) { map.set(id, r); byId.delete(id); } }
