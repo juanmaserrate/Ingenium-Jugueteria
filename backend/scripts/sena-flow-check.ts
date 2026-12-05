@@ -93,5 +93,24 @@ const list = await listSenas({ customerId: cust.id, status: 'active' });
 assert.equal(list[0].items.length, 1, 'el listado trae los productos');
 console.log('8 ok: rechazo de transferencia');
 
+// 9) El cliente CAMBIA el producto señado por otro: la seña se descuenta igual, lo señado
+// que no se llevó queda liberado (no "vendido") y el otro producto baja de stock una sola vez.
+const pid2 = 'p_test_sena2', vid2 = 'v_test_sena2';
+await prisma.product.upsert({ where: { id: pid2 }, update: {}, create: { id: pid2, code: 'TEST-SENA-2', name: 'Otro producto prueba', price: 1500, cost: 700 } as any });
+await prisma.variant.upsert({ where: { id: vid2 }, update: {}, create: { id: vid2, productId: pid2, name: 'default', isDefault: true } as any });
+await prisma.stock.upsert({ where: { id: `${vid2}|${L}` }, update: { qty: 5, senadoQty: 0 }, create: { id: `${vid2}|${L}`, variantId: vid2, branchId: L, qty: 5 } });
+const beforeA = await st(vid, L);
+const s9: any = await createSena({ customerId: cust.id, amount: 400, branchId: L, items: [{ variantId: vid, qty: 1 }] });
+assert.deepEqual(await st(vid, L), { qty: beforeA.qty, senado: beforeA.senado + 1 });
+const sale9: any = await confirmSale({ branchId: L, customerId: cust.id, items: [{ variantId: vid2, qty: 2, unitPrice: 1500 } as any], payments: [{ methodId: 'sena', methodName: `Seña #${s9.number}`, amount: 400, senaId: s9.id } as any, { methodId: 'cash', methodName: 'Efectivo', amount: 2600 } as any] });
+assert.deepEqual(await st(vid, L), beforeA, 'el señado que no se llevó vuelve a estar libre');
+assert.deepEqual(await st(vid2, L), { qty: 3, senado: 0 }, 'el producto nuevo baja 2 una sola vez');
+const it9 = await prisma.senaItem.findFirst({ where: { senaId: s9.id } });
+assert.equal(it9!.status, 'released', 'figura liberado, no vendido');
+assert.equal((await prisma.sena.findUnique({ where: { id: s9.id } }))!.status, 'redeemed', 'la seña queda usada: no se descuenta de nuevo');
+await expectErr(confirmSale({ branchId: L, customerId: cust.id, items: [{ variantId: vid2, qty: 1, unitPrice: 1500 } as any], payments: [{ methodId: 'sena', methodName: 'x', amount: 400, senaId: s9.id } as any, { methodId: 'cash', methodName: 'Efectivo', amount: 1100 } as any] }), /usada|cancelada/, 'no se puede usar dos veces');
+void sale9;
+console.log('9 ok: cambio de producto con la seña');
+
 console.log('TODO OK');
 await prisma.$disconnect();

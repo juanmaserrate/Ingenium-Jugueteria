@@ -341,13 +341,19 @@ async function releaseSenaItems(senaId: string, tx: any, opts: { reason?: string
 }
 
 // Al usar señas en una venta (antes de validar el stock): lo apartado en la sucursal de la
-// venta se vende ahora ('sold'); lo que quedó en otra sucursal o en camino se libera.
-export async function releaseSenaItemsForSale(senaIds: string[], saleBranchId: string, tx: any) {
+// venta que ESTÁ en la venta se vende ahora ('sold'); lo que el cliente cambió por otra cosa,
+// lo que quedó en otra sucursal o en camino se libera ('released'). La seña se descuenta del
+// total igual: el cliente puede agregar o cambiar productos.
+export async function releaseSenaItemsForSale(senaIds: string[], saleBranchId: string, tx: any, saleItems: Array<{ variantId: string; qty: number }> = []) {
+  const inSale = new Map<string, number>();
+  for (const it of saleItems) inSale.set(it.variantId, (inSale.get(it.variantId) ?? 0) + (Number(it.qty) || 0));
   for (const senaId of senaIds) {
     const items = await tx.senaItem.findMany({ where: { senaId, status: { in: ['reserved', 'in_transfer'] } } });
     for (const it of items) {
       await addSenado(tx, it.variantId, it.branchId, -it.qty);
-      const sold = it.status === 'reserved' && it.branchId === saleBranchId;
+      const left = inSale.get(it.variantId) ?? 0;
+      const sold = it.status === 'reserved' && it.branchId === saleBranchId && left >= it.qty;
+      if (sold) inSale.set(it.variantId, left - it.qty);
       if (it.status === 'in_transfer' && it.transferId) {
         await tx.transfer.updateMany({ where: { id: it.transferId, status: 'pending' }, data: { status: 'cancelled', reason: 'La seña se usó antes de recibir la transferencia', confirmedAt: new Date() } });
       }

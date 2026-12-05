@@ -144,7 +144,7 @@ export async function confirmSale(input: SaleInput, opts: { userId?: string; all
     // Señas con productos que se usan en esta venta: sus unidades dejan de estar apartadas
     // (las de esta sucursal se venden ahora; el resto se libera) ANTES de validar el stock.
     const senaIds = input.payments.map((p) => p.senaId).filter(Boolean) as string[];
-    if (senaIds.length) await releaseSenaItemsForSale(senaIds, input.branchId, tx);
+    if (senaIds.length) await releaseSenaItemsForSale(senaIds, input.branchId, tx, input.items.map((i) => ({ variantId: i.variantId, qty: i.qty })));
     // Validate stock per item
     for (const it of input.items) {
       const stock = await tx.stock.findUnique({

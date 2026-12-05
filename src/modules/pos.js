@@ -211,6 +211,9 @@ function render(el) {
         <p class="text-sm text-[#7d6c5c] mt-1">Atajos: <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F1</kbd> buscar · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F2</kbd> cliente · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F3</kbd> desc. · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F4</kbd> pago · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F9</kbd> confirmar · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">Ctrl+T</kbd> nueva</p>
       </div>
       <div class="flex items-center gap-2">
+        <button id="pos-pick-sena" class="ing-btn-secondary flex items-center gap-2 !border-indigo-300 !text-indigo-700" title="Buscar una seña y cargar sus productos: se descuenta lo que dejó y se cobra la diferencia">
+          <span class="material-symbols-outlined text-base">shopping_bag</span> Levantar seña
+        </button>
         <button id="pos-new-tab" class="ing-btn-secondary flex items-center gap-2">
           <span class="material-symbols-outlined text-base">add</span> Nueva venta
         </button>
@@ -241,6 +244,7 @@ function render(el) {
     </div>
   `;
 
+  el.querySelector('#pos-pick-sena').addEventListener('click', () => openPickSenaModal(el));
   el.querySelector('#pos-new-tab').addEventListener('click', async () => {
     newTab();
     await persistDraft();
@@ -581,7 +585,6 @@ function renderSide(root, totals) {
         <button id="pos-fill-cash" class="flex-1 ing-btn-secondary text-sm">Pagar con efectivo</button>
         <button id="pos-use-vale" class="flex-1 ing-btn-secondary text-sm flex items-center justify-center gap-1"><span class="material-symbols-outlined text-base">local_activity</span> Usar vale</button>
       </div>
-      <button id="pos-pick-sena" class="w-full ing-btn-secondary text-sm flex items-center justify-center gap-1 !border-indigo-300 !text-indigo-700" title="Buscar una seña y cargar sus productos para cobrar lo que falta"><span class="material-symbols-outlined text-base">shopping_bag</span> Levantar seña</button>
 
       <div class="space-y-2 pt-2 border-t border-[#fff1e6]">
         <button id="pos-confirm" class="w-full ing-btn-primary text-base py-3 flex items-center justify-center gap-2">
@@ -619,7 +622,6 @@ function renderSide(root, totals) {
     persistDraft(); renderCart(root);
   });
   side.querySelector('#pos-use-vale')?.addEventListener('click', () => applyVale(root, sale, totals));
-  side.querySelector('#pos-pick-sena')?.addEventListener('click', () => openPickSenaModal(root));
   side.querySelector('#pos-save-draft').addEventListener('click', async () => { await persistDraft(); toast('Borrador guardado', 'success'); });
   side.querySelector('#pos-clear').addEventListener('click', async () => {
     const ok = await confirmModal({ title: 'Vaciar', message: '¿Vaciar el carrito actual?', danger: true, confirmLabel: 'Vaciar' });
@@ -1821,8 +1823,6 @@ function applySenaToSale(sale, sena) {
 
 // Buscar una seña activa (por cliente, documento o número) y levantarla en esta venta.
 async function openPickSenaModal(root) {
-  const t = activeTab();
-  const sale = t.sale;
   const br = activeBranchId();
   let list = [];
   try { list = (await Senas.list('', 'active', '')) || []; } catch (e) { toast('No se pudieron traer las señas: ' + (e.message || ''), 'error'); return; }
@@ -1862,17 +1862,15 @@ async function openPickSenaModal(root) {
       const wire = () => m.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', async () => {
         const sena = list.find(s => s.id === b.dataset.pick);
         if (!sena) return;
-        if (sale.customer_id && sale.customer_id !== sena.customerId) {
-          const ok = await confirmModal({ title: 'Otro cliente', message: `La venta tiene cargado otro cliente. ¿Cambiarlo por ${escapeHtml(sena.customer?.name || 'el de la seña')}?`, confirmLabel: 'Cambiar' });
-          if (!ok) return;
-          sale.payments = (sale.payments || []).filter(p => p.method_id !== 'sena');
-        }
+        let sale = activeTab().sale;
+        // Venta en curso de otro cliente: la seña se levanta en una venta nueva (no se mezcla).
+        if (sale.items.length && sale.customer_id !== sena.customerId) { newTab(); await persistDraft(); sale = activeTab().sale; }
         if (!state.customers.some(c => c.id === sena.customerId) && sena.customer) state.customers.push({ ...sena.customer });
         sale.customer_id = sena.customerId;
         applySenaToSale(sale, sena);
         await persistDraft();
         close(sena);
-        renderCart(root);
+        render(root);
       }));
       m.querySelector('#ps-q').addEventListener('input', (ev) => { m.querySelector('#ps-body').innerHTML = rows(ev.target.value); wire(); });
       wire();
