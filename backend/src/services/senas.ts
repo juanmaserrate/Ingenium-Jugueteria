@@ -4,6 +4,7 @@ import { nextCounter } from './counters.js';
 import { logAudit, AUDIT_ACTIONS } from '../utils/audit.js';
 import { ValidationError } from '../utils/errors.js';
 import { senaLeftover } from './senaMath.js';
+import { notifyBranch, branchName } from './notify.js';
 
 // Mismo criterio que ventas/caja: sólo el efectivo mueve la caja.
 function isCashMethod(methodId?: string | null) {
@@ -317,6 +318,10 @@ async function reserveSenaItems(
       },
     });
     await tx.senaItem.updateMany({ where: { id: { in: list.map((x) => x.senaItemId) } }, data: { transferId } });
+    // Aviso a la sucursal que tiene el producto: tiene que aprobar el envío.
+    await notifyBranch({ tx, branchId: from, link: '/transferencias', type: 'warn',
+      title: `Seña #${senaNumber}: transferencia para aprobar`,
+      body: `${await branchName(destBranchId)} señó ${list.reduce((n, x) => n + x.qty, 0)} unidad(es) que están en tu sucursal. Aprobá el envío en Transferencias.` });
   }
 }
 

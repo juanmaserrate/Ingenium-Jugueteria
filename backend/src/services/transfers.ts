@@ -5,6 +5,11 @@ import { adjustStock } from './stock.js';
 import { enqueueSync } from '../sync/queue.js';
 import { ValidationError } from '../utils/errors.js';
 import { moveSenaItemOnTransfer } from './senas.js';
+import { notifyBranch, branchName } from './notify.js';
+
+const isSenaTransfer = (t: { items: any; notes?: string | null }) =>
+  ((t.items as any[]) || []).some((i) => i && i.senaItemId) || /^Seña #/.test(t.notes || '');
+const unitsOf = (items: any) => ((items as any[]) || []).reduce((n, i) => n + (Number(i?.qty) || 0), 0);
 
 export type TransferItem = { variantId: string; qty: number; [k: string]: unknown };
 
@@ -52,7 +57,7 @@ export async function createTransfer(input: {
   }
 
   const number = await nextCounter('transfer');
-  return prisma.transfer.create({
+  const created = await prisma.transfer.create({
     data: {
       id: randomId(),
       number,
@@ -65,6 +70,11 @@ export async function createTransfer(input: {
       userId: userId ?? null,
     },
   });
+  // Aviso a la sucursal que la tiene que recibir.
+  await notifyBranch({ branchId: toBranch, link: '/transferencias', type: 'warn',
+    title: `Transferencia #${number} para recibir`,
+    body: `${await branchName(fromBranch)} te envía ${unitsOf(items)} unidad(es). Confirmá cuando llegue.` });
+  return created;
 }
 
 // Confirma la recepción (la hace la sucursal destino): recién acá se mueve el
@@ -94,6 +104,15 @@ export async function confirmTransfer(id: string, userId?: string) {
   });
 
   for (const it of items) await enqueueSync('push_stock', { variantId: it.variantId });
+  // Aviso a la otra punta: en una de seña, a quien la pidió (destino); si no, a quien la envió.
+  if (isSenaTransfer(t)) {
+    await notifyBranch({ branchId: t.toBranch, link: '/transferencias', type: 'success',
+      title: `${t.notes || 'Seña'}: transferencia aprobada`,
+      body: `${await branchName(t.fromBranch)} aprobó el envío (#${t.number}). Los productos ya figuran en tu sucursal, señados para el cliente.` });
+  } else {
+    await notifyBranch({ branchId: t.fromBranch, link: '/transferencias', type: 'success',
+      title: `Transferencia #${t.number} recibida`, body: `${await branchName(t.toBranch)} confirmó la recepción.` });
+  }
   return prisma.transfer.findUnique({ where: { id } });
 }
 
@@ -106,7 +125,17 @@ export async function resolveTransfer(id: string, status: 'rejected' | 'cancelle
   if (res.count !== 1) throw new ValidationError('Solo se puede rechazar/cancelar una transferencia pendiente');
   // Si traía productos señados, siguen apartados en el origen (la seña no se pierde).
   await prisma.senaItem.updateMany({ where: { transferId: id, status: 'in_transfer' }, data: { status: 'reserved', transferId: null } });
-  return prisma.transfer.findUnique({ where: { id } });
+  const t = await prisma.transfer.findUnique({ where: { id } });
+  if (t) {
+    const sena = isSenaTransfer(t);
+    // Avisar a la otra sucursal (la que no hizo la acción).
+    const other = status === 'rejected' ? (sena ? t.toBranch : t.fromBranch) : (sena ? t.fromBranch : t.toBranch);
+    const verb = status === 'rejected' ? 'rechazada' : 'cancelada';
+    await notifyBranch({ branchId: other, link: '/transferencias', type: 'warn',
+      title: `${sena ? (t.notes || 'Seña') + ': transferencia ' : 'Transferencia #' + t.number + ' '}${verb}`,
+      body: `${opts.reason ? 'Motivo: ' + opts.reason + '. ' : ''}${sena && status === 'rejected' ? `El producto sigue apartado en ${await branchName(t.fromBranch)} para esa seña.` : 'No se movió stock.'}` });
+  }
+  return t;
 }
 
 // Importa SOLO el registro (remito) de una transferencia vieja que quedó local.

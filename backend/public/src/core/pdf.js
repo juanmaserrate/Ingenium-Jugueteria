@@ -1,7 +1,7 @@
 // Impresión simple: abre una ventana con el HTML listo para imprimir.
 // Para vales, remitos y comprobantes internos (sin jsPDF, usa window.print).
 
-export function printHTML({ title = 'Ingenium', bodyHTML = '' }) {
+export function printHTML({ title = 'Ingenium', bodyHTML = '', hint = '' }) {
   const w = window.open('', '_blank', 'width=780,height=900');
   if (!w) { alert('Tu navegador bloqueó la ventana. Permití popups para imprimir.'); return; }
   w.document.write(`<!DOCTYPE html>
@@ -26,6 +26,7 @@ export function printHTML({ title = 'Ingenium', bodyHTML = '' }) {
   <div class="no-print" style="text-align:right;margin-bottom:20px">
     <button onclick="window.print()" style="padding:8px 16px;background:#d82f1e;color:white;border:none;border-radius:999px;font-weight:bold;cursor:pointer">Imprimir</button>
     <button onclick="window.close()" style="padding:8px 16px;margin-left:8px;background:#f5dfca;border:none;border-radius:999px;cursor:pointer">Cerrar</button>
+    ${hint ? `<div style="margin-top:8px;font-size:12px;color:#7d6c5c">${hint}</div>` : ''}
   </div>
   ${bodyHTML}
 </body></html>`);

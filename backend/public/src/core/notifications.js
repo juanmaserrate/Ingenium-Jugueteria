@@ -3,7 +3,7 @@
 import { newId } from './db.js';
 import * as Kv from '../repos/kv.js';
 import { emit, EV } from './events.js';
-import { currentSession } from './auth.js';
+import { currentSession, activeBranchId } from './auth.js';
 
 // Notificaciones persistentes: ahora en el servidor (compartidas entre PC).
 export async function push({ title, body = '', type = 'info', link = null, branch_id = null }) {
@@ -26,7 +26,10 @@ export async function push({ title, body = '', type = 'info', link = null, branc
 
 export async function listAll({ onlyUnread = false } = {}) {
   const all = (await Kv.list('notifications').catch(() => [])) || [];
-  const filt = onlyUnread ? all.filter(n => !n.read_at) : all;
+  // Cada sucursal ve las suyas y las generales (sin sucursal).
+  const br = activeBranchId();
+  const mine = all.filter(n => !n.branch_id || !br || n.branch_id === br);
+  const filt = onlyUnread ? mine.filter(n => !n.read_at) : mine;
   return filt.sort((a, b) => String(b.datetime).localeCompare(String(a.datetime)));
 }
 

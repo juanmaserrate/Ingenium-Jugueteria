@@ -235,6 +235,7 @@ html.dark #topbar { background: rgba(18,16,14,.85) !important; border-bottom-col
 html.dark .modal-content { background: #1e1a16; color: #f3ece3; }
 html.dark .modal-backdrop { background: rgba(0,0,0,.65); }
 html.dark .toast { background: #1e1a16; color: #f3ece3; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+html.dark .toast .text-secondary { color: #f3ece3 !important; } /* el texto del aviso era oscuro sobre fondo oscuro */
 /* Stub de módulo (cargando / error de carga) legible en dark. */
 html.dark .ing-stub { color: #c9b6a4; }
 html.dark .ing-stub .material-symbols-outlined { color: #ff7a6c; }

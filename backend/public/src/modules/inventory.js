@@ -286,7 +286,7 @@ function render(el) {
       ${tabBtn('brands',        'Marcas',          'sell')}
       ${tabBtn('suppliers',     'Proveedores',     'local_shipping')}
       ${tabBtn('subcategories', 'Subcategorías',   'label')}
-      ${tabBtn('transfers',     'Transferencias',  'swap_horiz')}
+      <a href="#/transferencias" class="flex items-center gap-2 px-4 py-3 font-bold text-sm border-b-2 border-transparent text-[#7d6c5c] hover:text-[#d82f1e]"><span class="material-symbols-outlined text-base">swap_horiz</span>Transferencias<span class="material-symbols-outlined text-sm">north_east</span></a>
     </div>
 
     <div id="inv-content"></div>
@@ -299,9 +299,8 @@ function render(el) {
     brands: () => renderCatalog(content, 'Marcas', Brands, 'marca'),
     suppliers: () => renderCatalog(content, 'Proveedores', Suppliers, 'proveedor'),
     subcategories: () => renderCatalog(content, 'Subcategorías', Subcategories, 'subcategoria', true),
-    transfers: () => renderTransfers(content),
   };
-  renderer[tab]();
+  (renderer[tab] || renderer.products)();
 }
 
 function tabBtn(id, label, icon) {
@@ -2547,7 +2546,7 @@ const TR_STATUS = {
   cancelled: { label: 'Cancelada', cls: 'bg-gray-200 text-gray-600' },
 };
 
-async function renderTransfers(container) {
+export async function renderTransfers(container) {
   const qs = new URLSearchParams();
   if (transferFilters.branch) qs.set('branchId', transferFilters.branch);
   if (transferFilters.status) qs.set('status', transferFilters.status);
@@ -2668,6 +2667,10 @@ async function renderTransfers(container) {
     toast(`Remitos archivados: ${done}${failed ? ` · con error: ${failed}` : ''}`, failed ? 'warn' : 'success');
     renderTransfers(container);
   });
+  // Fotos de los remitos: se piden de antemano, así el remito se abre al instante (y el
+  // navegador no lo bloquea como ventana emergente por demorar).
+  const prodIds = [...new Set(transfers.flatMap(t => (t.items || []).map(it => (vMap[it.variantId] || pMap[it.product_id] || {}).id)).filter(id => id && !(id in _remitoThumbs)))];
+  if (prodIds.length) api('/api/products/thumbs', { method: 'POST', body: { ids: prodIds.slice(0, 300) } }).then(r => Object.assign(_remitoThumbs, r || {})).catch(() => {});
   container.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', () => {
     const t = transfers.find(x => x.id === b.dataset.print);
     printTransfer(t, brMap, pMap, vMap);
@@ -2784,8 +2787,14 @@ async function openTransferForm(branches, products, stocks, container) {
   });
 }
 
+const _remitoThumbs = {};
 function printTransfer(t, brMap, pMap, vMap = {}) {
   const stLabel = (TR_STATUS[t.status] || {}).label || t.status || '';
+  // Fotos: miniatura de cada producto (las mismas que muestra Inventario).
+  const prodOf = (it) => vMap[it.variantId] || pMap[it.product_id] || {};
+  const thumbs = _remitoThumbs;
+  const photo = (p) => { const u = thumbs[p.id] ? String(thumbs[p.id]).replace(/-\d+-0\./, '-480-0.') : ''; return u ? `<img src="${escapeAttr(u)}" alt="" style="width:72px;height:72px;object-fit:contain;border:1px solid #e3ceba;border-radius:8px;background:#fff" />` : '<div style="width:72px;height:72px;border:1px dashed #e3ceba;border-radius:8px"></div>'; };
+  const totalUnits = t.items.reduce((n, it) => n + (Number(it.qty) || 0), 0);
   const body = `
     <div style="display:flex;justify-content:space-between;align-items:flex-start">
       <div>
@@ -2804,14 +2813,15 @@ function printTransfer(t, brMap, pMap, vMap = {}) {
       <div><strong>A:</strong> ${brMap[t.to_branch] || t.to_branch}</div>
     </div>
     <table>
-      <thead><tr><th>Código</th><th>Producto</th><th style="text-align:center">Cantidad</th></tr></thead>
+      <thead><tr><th style="width:84px">Foto</th><th>Código</th><th>Producto</th><th style="text-align:center">Cantidad</th></tr></thead>
       <tbody>
         ${t.items.map(it => {
-          const p = vMap[it.variantId] || pMap[it.product_id] || {};
-          return `<tr><td>${p.code || '-'}</td><td>${p.name || '-'}</td><td style="text-align:center">${it.qty}</td></tr>`;
+          const p = prodOf(it);
+          return `<tr><td>${photo(p)}</td><td style="font-family:monospace;font-size:12px">${escapeAttr(p.code || '-')}</td><td style="font-weight:bold">${escapeAttr(p.name || '-')}</td><td style="text-align:center;font-size:18px;font-weight:900">${it.qty}</td></tr>`;
         }).join('')}
       </tbody>
     </table>
+    <div style="text-align:right;font-weight:900">Total: ${totalUnits} unidad(es)</div>
     ${t.notes ? `<div style="margin-top:12px"><strong>Nota:</strong> ${t.notes}</div>` : ''}
     <div style="margin-top:40px;display:flex;justify-content:space-between;gap:40px">
       <div style="flex:1;border-top:1px solid #999;padding-top:6px;text-align:center" class="muted">Firma origen</div>
@@ -2819,5 +2829,6 @@ function printTransfer(t, brMap, pMap, vMap = {}) {
     </div>
     <div class="stamp">Traslado entre sucursales · Sin valor fiscal</div>
   `;
-  printHTML({ title: `Remito ${t.remito_number}`, bodyHTML: body });
+  printHTML({ title: `Remito ${t.remito_number} - ${brMap[t.from_branch] || ''} a ${brMap[t.to_branch] || ''}`, bodyHTML: body,
+    hint: 'Para mandarlo: tocá Imprimir y en "Destino" elegí <b>Guardar como PDF</b>. Se guarda con el número de remito.' });
 }

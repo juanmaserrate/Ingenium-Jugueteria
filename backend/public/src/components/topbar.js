@@ -22,6 +22,46 @@ function esc(s) {
 let _lastSeenFp = null;
 let _hasUpdates = false;
 let _pollStarted = false;
+let _notifPollStarted = false;
+
+// Avisos que "saltan": cada 30 s se miran las notificaciones sin leer de esta sucursal y
+// las nuevas aparecen como aviso con sonido y botón "Ver". Las ya avisadas se recuerdan
+// por navegador para no repetirlas.
+const SEEN_KEY = 'ntf_popped';
+function seenSet() { try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]')); } catch { return new Set(); } }
+function saveSeen(set) { try { localStorage.setItem(SEEN_KEY, JSON.stringify([...set].slice(-300))); } catch { /* sin storage */ } }
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [[880, 0], [1175, 0.18]].forEach(([f, t]) => {
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.frequency.value = f; o.type = 'sine'; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.16);
+      o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.18);
+    });
+  } catch { /* sin audio */ }
+}
+async function popNewNotifications(firstRun = false) {
+  let list = [];
+  try { list = await Notif.listAll({ onlyUnread: true }); } catch { return; }
+  const seen = seenSet();
+  const fresh = list.filter(n => !seen.has(n.id));
+  // Primera vez en este navegador: solo se avisan las de las últimas 12 h (no todo el historial).
+  const cutoff = Date.now() - 12 * 3600_000;
+  const toPop = firstRun && !localStorage.getItem(SEEN_KEY) ? fresh.filter(n => new Date(n.datetime).getTime() > cutoff) : fresh;
+  for (const n of fresh) seen.add(n.id);
+  saveSeen(seen);
+  if (!toPop.length) return;
+  beep();
+  for (const n of toPop.slice(0, 4).reverse()) {
+    const kind = n.type === 'error' ? 'error' : n.type === 'success' ? 'success' : 'warn';
+    Notif.toast(`${n.title}${n.body ? ' — ' + n.body : ''}`, kind, n.link ? { action: { label: 'Ver', timeoutMs: 20000, onClick: async () => { await Notif.markRead(n.id); navigate(n.link); } } } : {});
+  }
+  if (toPop.length > 4) Notif.toast(`Y ${toPop.length - 4} aviso(s) más en la campana`, 'info');
+  emit(EV.NOTIFICATION_NEW, null); // refresca el número de la campana
+}
 async function fetchFp() {
   try { return (await api('/api/sync-state'))?.fp ?? null; } catch { return null; }
 }
@@ -33,6 +73,7 @@ const PAGE_LABELS = {
   '/returns': 'Devoluciones',
   '/cash': 'Caja',
   '/inventory': 'Inventario',
+  '/transferencias': 'Transferencias',
   '/crm': 'Clientes',
   '/balance': 'Saldo',
   '/profits': 'Ganancias',
@@ -192,6 +233,13 @@ export async function mountTopbar(el) {
   on(EV.BRANCH_CHANGED, render);
   on(EV.CASH_MOVED, render);
 
+  if (!_notifPollStarted) {
+    _notifPollStarted = true;
+    setTimeout(() => popNewNotifications(true), 2500);
+    setInterval(() => { if (!document.hidden) popNewNotifications(); }, 30_000);
+    on(EV.BRANCH_CHANGED, () => popNewNotifications());
+  }
+
   // Aviso de datos nuevos: baseline + chequeo cada 60s (una sola vez por sesión).
   if (!_pollStarted) {
     _pollStarted = true;
@@ -234,7 +282,7 @@ function openBellPanel() {
       return;
     }
     body.innerHTML = list.slice(0, 30).map(n => `
-      <div class="p-3 rounded-xl hover:bg-[#fff1e6] flex gap-3 ${n.read_at ? 'opacity-60' : ''}">
+      <div ${n.link ? `data-ntf-link="${esc(n.link)}" data-ntf-id="${esc(n.id)}"` : ''} class="p-3 rounded-xl hover:bg-[#fff1e6] flex gap-3 ${n.link ? 'cursor-pointer' : ''} ${n.read_at ? 'opacity-60' : ''}">
         <span class="material-symbols-outlined text-[#d82f1e]">${n.read_at ? 'notifications' : 'notifications_active'}</span>
         <div class="flex-1">
           <div class="font-bold text-sm">${esc(n.title)}</div>
@@ -243,6 +291,11 @@ function openBellPanel() {
         </div>
       </div>
     `).join('');
+    body.querySelectorAll('[data-ntf-link]').forEach(row => row.addEventListener('click', async () => {
+      panel.remove();
+      await Notif.markRead(row.dataset.ntfId);
+      navigate(row.dataset.ntfLink);
+    }));
   });
 
   panel.querySelector('#bp-markall').addEventListener('click', async () => {

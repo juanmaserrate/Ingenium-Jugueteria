@@ -33,6 +33,7 @@ const NAV = [
 
   { section: 'Catálogo' },
   { path: '/inventory',    label: 'Inventario',       icon: 'inventory_2' },
+  { path: '/transferencias', label: 'Transferencias', icon: 'swap_horiz' },
   { path: '/purchases',    label: 'Compras',          icon: 'shopping_cart' },
 
   { section: 'Tienda Nube' },
