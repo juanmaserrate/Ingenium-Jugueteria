@@ -18,11 +18,11 @@ export async function computeTnStockForVariant(variantId: string): Promise<numbe
   const pending = await pendingWebQtyForVariant(variantId);
 
   if (mode === 'sum') {
-    return Math.max(0, stocks.reduce((sum, s) => sum + Math.max(0, s.qty - s.reservedQty), 0) - pending);
+    return Math.max(0, stocks.reduce((sum, s) => sum + Math.max(0, s.qty - s.reservedQty - s.senadoQty), 0) - pending);
   }
   // modo 'lomas' o 'banfield' → solo esa sucursal
   const target = stocks.find((s) => s.branchId === mode);
-  return target ? Math.max(0, target.qty - target.reservedQty - pending) : 0;
+  return target ? Math.max(0, target.qty - target.reservedQty - target.senadoQty - pending) : 0;
 }
 
 /**
@@ -33,7 +33,7 @@ export async function computeTnStockForVariant(variantId: string): Promise<numbe
 export async function computeMlStockForVariant(variantId: string): Promise<number> {
   const stocks = await prisma.stock.findMany({ where: { variantId } });
   const pending = await pendingWebQtyForVariant(variantId);
-  return Math.max(0, stocks.reduce((sum, s) => sum + Math.max(0, s.qty - s.reservedQty), 0) - pending);
+  return Math.max(0, stocks.reduce((sum, s) => sum + Math.max(0, s.qty - s.reservedQty - s.senadoQty), 0) - pending);
 }
 
 export async function getStock(variantId: string, branchId: string) {

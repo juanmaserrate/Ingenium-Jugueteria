@@ -40,7 +40,7 @@ export async function profitSample(opts: { n?: number; markupPct?: number; logis
     select: {
       id: true, code: true, name: true, cost: true, price: true, weight: true, width: true, height: true, depth: true,
       category: { select: { mlCategoryId: true } }, subcategory: { select: { mlCategoryId: true } },
-      variants: { select: { stocks: { select: { qty: true, reservedQty: true } } } },
+      variants: { select: { stocks: { select: { qty: true, reservedQty: true, senadoQty: true } } } },
     },
     orderBy: { price: 'asc' },
   });
@@ -49,7 +49,7 @@ export async function profitSample(opts: { n?: number; markupPct?: number; logis
 
   const rows: ProfitRow[] = [];
   for (const p of sample) {
-    const stock = p.variants.reduce((s, v) => s + v.stocks.reduce((a, st) => a + Math.max(0, st.qty - st.reservedQty), 0), 0);
+    const stock = p.variants.reduce((s, v) => s + v.stocks.reduce((a, st) => a + Math.max(0, st.qty - st.reservedQty - st.senadoQty), 0), 0);
     const pkg = packageFor(p);
     const weightAssumed = pkg.assumed;
     const weightG = pkg.weightG;

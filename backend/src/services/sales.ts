@@ -6,7 +6,7 @@ import { randomId } from '../utils/crypto.js';
 import { nextCounter } from './counters.js';
 import { adjustStock, releaseReserved } from './stock.js';
 import { enqueueSync } from '../sync/queue.js';
-import { redeemSena, reactivateSenasOfSale } from './senas.js';
+import { redeemSena, reactivateSenasOfSale, releaseSenaItemsForSale } from './senas.js';
 import { redeemCreditNote } from './returns.js';
 import { buildCostMetaForPromo } from './paymentCost.js';
 
@@ -141,12 +141,16 @@ export async function confirmSale(input: SaleInput, opts: { userId?: string; all
   let sale: string;
   try {
   sale = await prisma.$transaction(async (tx) => {
+    // Señas con productos que se usan en esta venta: sus unidades dejan de estar apartadas
+    // (las de esta sucursal se venden ahora; el resto se libera) ANTES de validar el stock.
+    const senaIds = input.payments.map((p) => p.senaId).filter(Boolean) as string[];
+    if (senaIds.length) await releaseSenaItemsForSale(senaIds, input.branchId, tx);
     // Validate stock per item
     for (const it of input.items) {
       const stock = await tx.stock.findUnique({
         where: { variantId_branchId: { variantId: it.variantId, branchId: input.branchId } },
       });
-      const available = (stock?.qty ?? 0) - (stock?.reservedQty ?? 0);
+      const available = (stock?.qty ?? 0) - (stock?.reservedQty ?? 0) - (stock?.senadoQty ?? 0);
       if (!opts.allowNegative && available < it.qty) {
         throw new StockInsufficientError(it.variantId, input.branchId, available, it.qty);
       }

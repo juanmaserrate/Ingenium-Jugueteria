@@ -29,19 +29,20 @@ function toFront(bp) {
   const byBranch = {};
   for (const v of variants) {
     for (const s of v.stocks || []) {
-      const e = byBranch[s.branchId] || { qty: 0, reserved_qty: 0 };
+      const e = byBranch[s.branchId] || { qty: 0, reserved_qty: 0, senado_qty: 0 };
       e.qty += s.qty || 0;
       e.reserved_qty += s.reservedQty || 0;
+      e.senado_qty += s.senadoQty || 0;
       byBranch[s.branchId] = e;
     }
   }
   const stocks = Object.entries(byBranch).map(([branch_id, e]) => ({
-    product_id: bp.id, branch_id, qty: e.qty, reserved_qty: e.reserved_qty,
+    product_id: bp.id, branch_id, qty: e.qty, reserved_qty: e.reserved_qty, senado_qty: e.senado_qty,
   }));
   // Variantes expuestas para el front (editor de inventario + selector del POS).
   const frontVariants = variants.map((v) => {
     const st = {};
-    for (const s of v.stocks || []) st[s.branchId] = { qty: s.qty || 0, reserved: s.reservedQty || 0 };
+    for (const s of v.stocks || []) st[s.branchId] = { qty: s.qty || 0, reserved: s.reservedQty || 0, senado: s.senadoQty || 0 };
     return {
       id: v.id,
       name: v.name,

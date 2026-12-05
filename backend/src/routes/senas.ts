@@ -10,6 +10,7 @@ const createSchema = z.object({
   methodName: z.string().nullable().optional(),
   affectsCash: z.boolean().optional(),
   note: z.string().nullable().optional(),
+  items: z.array(z.object({ variantId: z.string(), qty: z.number().int().positive(), fromBranchId: z.string().nullable().optional() })).max(100).optional(),
 });
 
 export async function senasRoutes(app: FastifyInstance) {

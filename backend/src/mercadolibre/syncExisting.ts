@@ -144,9 +144,9 @@ export async function buildSyncPlan() {
   // Stock del sistema de las variantes involucradas (una sola consulta).
   const variantIds = [...new Set(rows.map((r) => r.variantId).filter(Boolean) as string[])];
   if (variantIds.length) {
-    const stocks = await prisma.stock.findMany({ where: { variantId: { in: variantIds } }, select: { variantId: true, qty: true, reservedQty: true } });
+    const stocks = await prisma.stock.findMany({ where: { variantId: { in: variantIds } }, select: { variantId: true, qty: true, reservedQty: true, senadoQty: true } });
     const sum = new Map<string, number>();
-    for (const s of stocks) sum.set(s.variantId, (sum.get(s.variantId) ?? 0) + Math.max(0, s.qty - s.reservedQty));
+    for (const s of stocks) sum.set(s.variantId, (sum.get(s.variantId) ?? 0) + Math.max(0, s.qty - s.reservedQty - s.senadoQty));
     for (const r of rows) if (r.variantId) r.systemStock = sum.get(r.variantId) ?? 0;
   }
 

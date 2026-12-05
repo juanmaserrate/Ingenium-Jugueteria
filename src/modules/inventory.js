@@ -165,12 +165,12 @@ function recomputeProductStocks(p) {
   const byBranch = {};
   for (const v of (p.variants || [])) {
     for (const [bid, s] of Object.entries(v.stocks || {})) {
-      const e = byBranch[bid] || { qty: 0, reserved_qty: 0 };
-      e.qty += s.qty || 0; e.reserved_qty += s.reserved || 0;
+      const e = byBranch[bid] || { qty: 0, reserved_qty: 0, senado_qty: 0 };
+      e.qty += s.qty || 0; e.reserved_qty += s.reserved || 0; e.senado_qty += s.senado || 0;
       byBranch[bid] = e;
     }
   }
-  p._stocks = Object.entries(byBranch).map(([branch_id, e]) => ({ product_id: p.id, branch_id, qty: e.qty, reserved_qty: e.reserved_qty }));
+  p._stocks = Object.entries(byBranch).map(([branch_id, e]) => ({ product_id: p.id, branch_id, qty: e.qty, reserved_qty: e.reserved_qty, senado_qty: e.senado_qty }));
 }
 
 // Fila expandible con el detalle de variantes (valor, código, precio y stock
@@ -253,7 +253,7 @@ const state = {
   // el botón "A-Z" y se recuerda entre sesiones.
   sort: (() => { try { return localStorage.getItem('inv_sort') === 'name' ? 'name' : 'newest'; } catch { return 'newest'; } })(),
   expandedVariants: new Set(), // productos con el detalle de variantes desplegado
-  visibleCols: new Set(['photo', 'code', 'name', 'category', 'brand', 'supplier', 'cost', 'price', 'margin', 'stock_lomas', 'stock_banfield', 'total', 'meli', 'tn']),
+  visibleCols: new Set(['photo', 'code', 'name', 'category', 'brand', 'supplier', 'cost', 'price', 'margin', 'stock_lomas', 'stock_banfield', 'total', 'senado_lomas', 'senado_banfield', 'meli', 'tn']),
   // Caché de datos: se carga una sola vez y los filtros operan sobre él
   cache: null, // { products, stocks, categories, brands, suppliers, branches, subcats }
 };
@@ -452,6 +452,9 @@ async function renderProducts(container, forceReload = false) {
     { id: 'stock_lomas', label: `Stock ${lomas?.name || 'Lomas'}`, render: p => stockCell(stockOf(p.id, 'br_lomas')), align: 'center' },
     { id: 'stock_banfield', label: `Stock ${banf?.name || 'Banfield'}`, render: p => stockCell(stockOf(p.id, 'br_banfield')), align: 'center' },
     { id: 'total', label: 'Total', render: p => (stockOf(p.id,'br_lomas').qty + stockOf(p.id,'br_banfield').qty), align: 'center' },
+    // Señado = unidades apartadas por señas en esa sucursal (no se pueden vender ni se publican online).
+    { id: 'senado_lomas', label: `Señado ${lomas?.name || 'Lomas'}`, render: p => senadoCell(stockOf(p.id, 'br_lomas')), align: 'center' },
+    { id: 'senado_banfield', label: `Señado ${banf?.name || 'Banfield'}`, render: p => senadoCell(stockOf(p.id, 'br_banfield')), align: 'center' },
     { id: 'meli', label: 'Mercado Libre', align: 'center', render: p => p.linked_ml
       ? `<a href="${mlUrl(p.ml_item_id)}" target="_blank" rel="noopener" title="Ver la publicación en Mercado Libre" class="px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-800 text-[11px] font-bold whitespace-nowrap hover:underline">Vinculado</a>`
       : '<span class="px-2 py-0.5 rounded-full bg-[#fff1e6] text-[#7d6c5c] text-[11px] font-bold whitespace-nowrap">No vinculado</span>' },
@@ -677,6 +680,8 @@ async function renderProducts(container, forceReload = false) {
       Reservado_Lomas: stockOf(p.id,'br_lomas').reserved_qty,
       Stock_Banfield: stockOf(p.id,'br_banfield').qty,
       Reservado_Banfield: stockOf(p.id,'br_banfield').reserved_qty,
+      Senado_Lomas: stockOf(p.id,'br_lomas').senado_qty || 0,
+      Senado_Banfield: stockOf(p.id,'br_banfield').senado_qty || 0,
       MercadoLibre: p.linked_ml ? 'Vinculado' : 'No vinculado',
       TiendaNube: p.linked_tn ? 'Vinculado' : 'No vinculado',
     }));
@@ -853,6 +858,11 @@ async function renderProducts(container, forceReload = false) {
     bulkBar.querySelector('#bulk-promo-pct').addEventListener('click', () => bulkPromoPct(container));
     bulkBar.querySelector('#bulk-delete').addEventListener('click', () => bulkDelete(container));
   }
+}
+
+function senadoCell(s) {
+  const n = Number(s?.senado_qty) || 0;
+  return n ? `<span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-black" title="Unidades apartadas por señas">${n}</span>` : '<span class="text-[#c9b6a3]">—</span>';
 }
 
 function stockCell(s) {

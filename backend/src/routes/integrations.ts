@@ -779,7 +779,7 @@ export async function integrationsRoutes(app: FastifyInstance) {
           variants: {
             select: {
               id: true,
-              stocks: { select: { branchId: true, qty: true, reservedQty: true } },
+              stocks: { select: { branchId: true, qty: true, reservedQty: true, senadoQty: true } },
               tnMapping: { select: { tnProductId: true, tnVariantId: true } },
             },
           },
@@ -790,8 +790,8 @@ export async function integrationsRoutes(app: FastifyInstance) {
         for (const v of p.variants) {
           if (!v.tnMapping) continue;
           let local = 0;
-          if (mode === 'sum') local = v.stocks.reduce((s, x) => s + Math.max(0, x.qty - x.reservedQty), 0);
-          else { const t = v.stocks.find((x) => x.branchId === mode); local = t ? Math.max(0, t.qty - t.reservedQty) : 0; }
+          if (mode === 'sum') local = v.stocks.reduce((s, x) => s + Math.max(0, x.qty - x.reservedQty - x.senadoQty), 0);
+          else { const t = v.stocks.find((x) => x.branchId === mode); local = t ? Math.max(0, t.qty - t.reservedQty - t.senadoQty) : 0; }
           out.push({ variantId: v.id, tnProductId: v.tnMapping.tnProductId, tnVariantId: v.tnMapping.tnVariantId, localQty: local });
         }
       }

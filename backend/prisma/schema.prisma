@@ -224,6 +224,8 @@ model Stock {
   branchId    String   @map("branch_id")
   qty         Int      @default(0)
   reservedQty Int      @default(0) @map("reserved_qty")
+  // Unidades apartadas por señas en esta sucursal (no se pueden vender ni se publican online).
+  senadoQty   Int      @default(0) @map("senado_qty")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   variant Variant @relation(fields: [variantId], references: [id], onDelete: Cascade)
@@ -522,10 +524,34 @@ model Sena {
   cancelledAt       DateTime? @map("cancelled_at")
 
   customer Customer @relation(fields: [customerId], references: [id])
+  items    SenaItem[]
 
   @@index([customerId])
   @@index([status])
   @@map("senas")
+}
+
+// Producto señado. Queda apartado (stock.senado_qty) en branchId. Si sale de otra sucursal,
+// se crea una transferencia pendiente (transferId) y al confirmarla pasa a la sucursal de la seña.
+model SenaItem {
+  id           String   @id
+  senaId       String   @map("sena_id")
+  variantId    String   @map("variant_id")
+  name         String?
+  qty          Int
+  branchId     String   @map("branch_id") // dónde está apartado ahora
+  destBranchId String   @map("dest_branch_id") // sucursal de la seña (donde lo retira el cliente)
+  transferId   String?  @map("transfer_id")
+  status       String   @default("reserved") // reserved | in_transfer | sold | released
+  saleId       String?  @map("sale_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  sena Sena @relation(fields: [senaId], references: [id], onDelete: Cascade)
+
+  @@index([senaId])
+  @@index([variantId])
+  @@index([status])
+  @@map("sena_items")
 }
 
 model Employee {

@@ -16,6 +16,7 @@ import { toast } from '../core/notifications.js';
 import { activeBranchId, currentSession } from '../core/auth.js';
 import { on, EV } from '../core/events.js';
 import { payLogoHtml } from '../components/pay-logos.js';
+import { loadPaymentMethods as loadSenaMethods } from './senas-ui.js';
 
 // Candado anti doble-submit: evita que un doble click / F9 repetido dispare
 // dos veces la confirmación de la MISMA venta (que crearía 2 ventas y doble
@@ -568,6 +569,9 @@ function renderSide(root, totals) {
         <button id="pos-confirm" class="w-full ing-btn-primary text-base py-3 flex items-center justify-center gap-2">
           <span class="material-symbols-outlined">check_circle</span> Confirmar venta
         </button>
+        <button id="pos-sena" class="w-full ing-btn-secondary flex items-center justify-center gap-2 !border-indigo-300 !text-indigo-700" title="Apartar estos productos para el cliente cobrando una seña">
+          <span class="material-symbols-outlined text-base">bookmark_added</span> Seña
+        </button>
         <button id="pos-save-draft" class="w-full ing-btn-secondary flex items-center justify-center gap-2">
           <span class="material-symbols-outlined text-base">save</span> Guardar borrador
         </button>
@@ -606,6 +610,7 @@ function renderSide(root, totals) {
     persistDraft(); renderCart(root);
   });
   side.querySelector('#pos-confirm').addEventListener('click', () => openCobroModal(root));
+  side.querySelector('#pos-sena')?.addEventListener('click', () => openPosSenaModal(root));
 }
 
 // Promos activas (del mes) de una forma de pago, y lookup por id. Las carga refreshData.
@@ -1076,12 +1081,23 @@ async function _confirmSaleInner(root) {
   // Pre-check de stock en sucursal activa (best-effort — la validación atómica la
   // hace el backend en POST /api/sales; acá sólo confirmamos con el usuario).
   let allowNegative = false;
+  // Lo que liberan las señas usadas en esta venta (sus productos se venden ahora).
+  const freedBySena = {};
+  const usedSenaIds = new Set((sale.payments || []).filter(p => p.method_id === 'sena').map(p => p.sena_id));
+  for (const list of Object.values(state.senas || {})) for (const s of (list || [])) {
+    if (!usedSenaIds.has(s.id)) continue;
+    for (const si of (s.items || [])) if (si.status === 'reserved' && si.branchId === br) {
+      const pid = productIdOfVariant(si.variantId); if (pid) freedBySena[pid] = (freedBySena[pid] || 0) + (Number(si.qty) || 0);
+    }
+  }
   for (const it of sale.items) {
     const st = state.stocks.find(s => s.product_id === it.product_id && s.branch_id === br);
-    if (!st || st.qty < Number(it.qty)) {
+    const free = (st?.qty || 0) - (st?.senado_qty || 0) + (freedBySena[it.product_id] || 0);
+    if (!st || free < Number(it.qty)) {
+      const senadas = Math.max(0, (st?.senado_qty || 0) - (freedBySena[it.product_id] || 0));
       const ok = await confirmModal({
         title: 'Stock insuficiente',
-        message: `"${it.name}" tiene stock ${st?.qty || 0} y pediste ${it.qty}. ¿Confirmás igual? (el stock puede quedar negativo)`,
+        message: `"${it.name}" tiene stock ${st?.qty || 0}${senadas ? ` (${senadas} señado${senadas > 1 ? 's' : ''} para otros clientes)` : ''} y pediste ${it.qty}. ¿Confirmás igual? (el stock puede quedar negativo)`,
         danger: true, confirmLabel: 'Confirmar igual',
       });
       if (!ok) return;
@@ -1407,6 +1423,10 @@ function wireCustomerBox(root, side, sale, totals) {
     const senaId = b.dataset.useSena;
     const sena = (state.senas[c?.id] || []).find(s => s.id === senaId);
     if (!sena) return;
+    // Productos señados: se cargan al carrito si no están (se venden ahora con la seña).
+    const added = addSenaItemsToCart(sale, sena);
+    if (added.added) toast(`Se cargaron ${added.added} producto(s) señado(s) al carrito`, 'success');
+    if (added.away) toast(`${added.away} producto(s) de la seña todavía están en la otra sucursal o en camino`, 'warn');
     sale.payments = sale.payments || [];
     sale.payments.push({ method_id: 'sena', amount: round2(sena.amount), sena_amount: round2(sena.amount), sena_method_id: sena.methodId || null, sena_id: sena.id, sena_number: sena.number });
     // La seña cubre primero; si había un único otro medio cargado, se ajusta a lo que falta.
@@ -1581,4 +1601,171 @@ async function openCatalogPicker(root) {
     },
   });
   renderCart(root);
+}
+
+
+// ===== Seña desde el POS =====
+// Aparta los productos del carrito para el cliente cobrando una seña. Por defecto salen de
+// esta sucursal; con "De otra sucursal" se elige, producto por producto, de dónde sale (se
+// genera una transferencia pendiente que la otra sucursal aprueba).
+
+function productIdOfVariant(variantId) {
+  const p = state.products.find(x => x.variant_id === variantId || (x.variants || []).some(v => v.id === variantId));
+  return p ? p.id : null;
+}
+
+// Unidades libres (stock - reservado - señado) de una variante en una sucursal.
+function freeStockOf(item, branchId) {
+  const p = state.products.find(x => x.id === item.product_id);
+  const v = p && (p.variants || []).find(x => x.id === item.variant_id);
+  if (v && v.stocks) {
+    const s = v.stocks[branchId] || {};
+    return (s.qty || 0) - (s.reserved || 0) - (s.senado || 0);
+  }
+  const st = state.stocks.find(s => s.product_id === item.product_id && s.branch_id === branchId) || {};
+  return (st.qty || 0) - (st.reserved_qty || 0) - (st.senado_qty || 0);
+}
+
+// Carga al carrito los productos de una seña que no estén ya. Devuelve cuántos agregó y
+// cuántos están todavía en otra sucursal (o en camino).
+function addSenaItemsToCart(sale, sena) {
+  const br = activeBranchId();
+  let added = 0, away = 0;
+  for (const si of (sena.items || [])) {
+    if (si.status !== 'reserved' && si.status !== 'in_transfer') continue;
+    if (si.status === 'in_transfer' || si.branchId !== br) { away++; continue; }
+    if (sale.items.some(it => it.variant_id === si.variantId)) continue;
+    const p = state.products.find(x => x.variant_id === si.variantId || (x.variants || []).some(v => v.id === si.variantId));
+    if (!p) continue;
+    const v = (p.variants || []).find(x => x.id === si.variantId);
+    addToCart(p, Number(si.qty) || 1, v && v.name !== 'default' && (p.variants || []).length > 1 ? v : null);
+    const last = sale.items[sale.items.length - 1];
+    if (last) last.variant_id = si.variantId;
+    added++;
+  }
+  return { added, away };
+}
+
+let _branchesCache = null;
+async function posBranches() {
+  if (_branchesCache) return _branchesCache;
+  try { _branchesCache = (await api('/api/branches')) || []; } catch { _branchesCache = []; }
+  if (!_branchesCache.length) _branchesCache = [{ id: 'br_lomas', name: 'Lomas' }, { id: 'br_banfield', name: 'Banfield' }];
+  return _branchesCache;
+}
+
+async function openPosSenaModal(root) {
+  const t = activeTab();
+  const sale = t.sale;
+  if (!sale.items.length) { toast('Agregá los productos a señar', 'warn'); return; }
+  const c = currentCustomer(sale);
+  if (!c) { toast('Cargá el cliente (por documento) para hacer la seña', 'warn'); root.querySelector('#pos-customer')?.focus(); return; }
+  for (const it of sale.items) {
+    if (!it.variant_id) { const p = state.products.find(x => x.id === it.product_id); it.variant_id = p?.variant_id || null; }
+  }
+  const bad = sale.items.find(it => !it.variant_id || it.manual);
+  if (bad) { toast(`"${bad.name}" no se puede señar (no es un producto del inventario)`, 'warn'); return; }
+
+  const br = activeBranchId();
+  const branches = await posBranches();
+  const bName = (id) => (branches.find(b => b.id === id)?.name) || id;
+  const methods = await loadSenaMethods();
+  const totals = Sales.computeTotals(sale);
+  const from = sale.items.map(() => br);
+
+  return openModal({
+    title: 'Seña',
+    size: 'lg',
+    bodyHTML: `
+      <div class="text-sm mb-3">Cliente: <b>${escapeHtml(c.name)}</b>${c.documentNumber ? ' · Doc ' + escapeHtml(c.documentNumber) : ''}</div>
+      <label class="flex items-center gap-2 text-sm font-bold mb-2 cursor-pointer"><input type="checkbox" id="sn-other" class="rounded text-[#d82f1e] focus:ring-[#d82f1e]" /> De otra sucursal</label>
+      <div class="text-[11px] text-[#7d6c5c] mb-2" id="sn-other-hint">Los productos se apartan en ${escapeHtml(bName(br))}.</div>
+      <div class="ing-card overflow-hidden">
+        <table class="ing-table w-full text-sm">
+          <thead><tr><th>Producto</th><th class="text-center">Cant.</th><th class="sn-from-col hidden">Sale de</th><th class="text-center">Disponible</th></tr></thead>
+          <tbody>
+            ${sale.items.map((it, i) => `<tr>
+              <td>${escapeHtml(it.name)}</td>
+              <td class="text-center">${Number(it.qty)}</td>
+              <td class="sn-from-col hidden"><select data-sn-from="${i}" class="ing-input !py-1">${branches.map(b => `<option value="${b.id}" ${b.id === br ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}</select></td>
+              <td class="text-center" data-sn-free="${i}"></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="grid grid-cols-2 gap-3 mt-3">
+        <div>
+          <label class="block text-xs font-bold text-[#7d6c5c] uppercase mb-1">Monto de la seña *</label>
+          <input id="sn-amt" type="number" step="0.01" min="0" class="ing-input w-full" placeholder="0" />
+          <div class="text-[11px] text-[#7d6c5c] mt-1">Total de los productos: ${money(totals.total)}</div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-[#7d6c5c] uppercase mb-1">Medio de pago</label>
+          <select id="sn-method" class="ing-input w-full">${methods.map((m) => `<option value="${escapeHtml(m.id)}" data-cash="${m.affects_cash ? 1 : 0}">${escapeHtml(m.name)}</option>`).join('')}</select>
+          <div id="sn-cash-hint" class="text-[11px] text-[#7d6c5c] mt-1"></div>
+        </div>
+      </div>
+      <div id="sn-transfer-hint" class="hidden mt-3 text-xs bg-amber-50 border border-amber-200 rounded-lg p-2 text-amber-800"></div>
+    `,
+    footerHTML: `<button class="ing-btn-secondary" data-act="cancel">Cancelar</button><button class="ing-btn-primary" data-act="ok">Confirmar seña</button>`,
+    onOpen: (m, close) => {
+      const other = m.querySelector('#sn-other');
+      const sel = m.querySelector('#sn-method');
+      const drawFree = () => {
+        sale.items.forEach((it, i) => {
+          const f = freeStockOf(it, from[i]);
+          const cell = m.querySelector(`[data-sn-free="${i}"]`);
+          cell.innerHTML = `<span class="${f < Number(it.qty) ? 'text-red-600 font-black' : 'text-green-700 font-bold'}">${Math.max(0, f)}</span> <span class="text-[11px] text-[#7d6c5c]">en ${escapeHtml(bName(from[i]))}</span>`;
+        });
+        const away = [...new Set(from.filter(b => b !== br))];
+        const hint = m.querySelector('#sn-transfer-hint');
+        hint.classList.toggle('hidden', !away.length);
+        hint.textContent = away.length ? `Se va a crear una transferencia pendiente desde ${away.map(bName).join(' y ')} hacia ${bName(br)}. Cuando la aprueben, los productos quedan señados acá.` : '';
+      };
+      other.addEventListener('change', () => {
+        m.querySelectorAll('.sn-from-col').forEach(el => el.classList.toggle('hidden', !other.checked));
+        m.querySelector('#sn-other-hint').classList.toggle('hidden', other.checked);
+        if (!other.checked) { from.fill(br); m.querySelectorAll('[data-sn-from]').forEach(s => { s.value = br; }); }
+        drawFree();
+      });
+      m.querySelectorAll('[data-sn-from]').forEach(s => s.addEventListener('change', () => { from[Number(s.dataset.snFrom)] = s.value; drawFree(); }));
+      const drawCash = () => {
+        const cash = sel.options[sel.selectedIndex]?.dataset.cash === '1';
+        m.querySelector('#sn-cash-hint').textContent = cash ? 'Efectivo: la seña entra a la caja de esta sucursal.' : 'Este medio no mueve la caja.';
+      };
+      sel.addEventListener('change', drawCash); drawCash();
+      drawFree();
+      m.querySelector('[data-act="cancel"]').addEventListener('click', () => close(null));
+      let busy = false;
+      m.querySelector('[data-act="ok"]').addEventListener('click', async () => {
+        if (busy) return;
+        const amount = Number(m.querySelector('#sn-amt').value) || 0;
+        if (amount <= 0) { toast('Ingresá el monto de la seña', 'warn'); m.querySelector('#sn-amt').focus(); return; }
+        const short = sale.items.findIndex((it, i) => freeStockOf(it, from[i]) < Number(it.qty));
+        if (short >= 0) { toast(`"${sale.items[short].name}" no tiene stock disponible en ${bName(from[short])}`, 'error'); return; }
+        const opt = sel.options[sel.selectedIndex];
+        const note = sale.items.map(it => `${Number(it.qty)} x ${it.name}`).join(', ').slice(0, 480);
+        busy = true;
+        const btn = m.querySelector('[data-act="ok"]'); btn.disabled = true; btn.textContent = 'Guardando…';
+        try {
+          const sena = await Senas.create({
+            customerId: c.id, amount, branchId: br,
+            methodId: sel.value, methodName: opt.text, affectsCash: opt.dataset.cash === '1', note,
+            items: sale.items.map((it, i) => ({ variantId: it.variant_id, qty: Number(it.qty), fromBranchId: from[i] })),
+          });
+          toast(`Seña #${sena.number} creada (${money(amount)}). Productos apartados${from.some(b => b !== br) ? ' · transferencia pendiente creada' : ''}`, 'success');
+          close(sena);
+          if (state.senas) delete state.senas[c.id];
+          t.sale = emptySale();
+          await persistDraft();
+          await refreshData();
+          renderCart(root);
+        } catch (e) {
+          busy = false; btn.disabled = false; btn.textContent = 'Confirmar seña';
+          toast('No se pudo crear la seña: ' + (e.message || ''), 'error');
+        }
+      });
+      setTimeout(() => m.querySelector('#sn-amt').focus(), 50);
+    },
+  });
 }

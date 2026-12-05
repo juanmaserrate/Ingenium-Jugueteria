@@ -61,6 +61,12 @@ export async function runSeed() {
     `ALTER TABLE "senas" ADD COLUMN IF NOT EXISTS "refund_affects_cash" BOOLEAN`,
     `ALTER TABLE "senas" ADD COLUMN IF NOT EXISTS "refund_branch_id" TEXT`,
     `ALTER TABLE "senas" ADD COLUMN IF NOT EXISTS "cancelled_at" TIMESTAMP(3)`,
+    // Señas con productos: unidades apartadas por sucursal + los productos de cada seña.
+    `ALTER TABLE "stock" ADD COLUMN IF NOT EXISTS "senado_qty" INTEGER NOT NULL DEFAULT 0`,
+    `CREATE TABLE IF NOT EXISTS "sena_items" ("id" TEXT PRIMARY KEY, "sena_id" TEXT NOT NULL REFERENCES "senas"("id") ON DELETE CASCADE, "variant_id" TEXT NOT NULL, "name" TEXT, "qty" INTEGER NOT NULL, "branch_id" TEXT NOT NULL, "dest_branch_id" TEXT NOT NULL, "transfer_id" TEXT, "status" TEXT NOT NULL DEFAULT 'reserved', "sale_id" TEXT, "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+    `CREATE INDEX IF NOT EXISTS "sena_items_sena_id_idx" ON "sena_items"("sena_id")`,
+    `CREATE INDEX IF NOT EXISTS "sena_items_variant_id_idx" ON "sena_items"("variant_id")`,
+    `CREATE INDEX IF NOT EXISTS "sena_items_status_idx" ON "sena_items"("status")`,
     `ALTER TABLE "categories" ADD COLUMN IF NOT EXISTS "ml_category_id" TEXT`,
     `ALTER TABLE "categories" ADD COLUMN IF NOT EXISTS "ml_category_name" TEXT`,
     `ALTER TABLE "categories" ADD COLUMN IF NOT EXISTS "ml_default_attrs" JSONB`,

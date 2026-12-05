@@ -80,7 +80,7 @@ export async function listProducts() {
           isDefault: true,
           code: true,
           barcode: true,
-          stocks: { select: { branchId: true, qty: true, reservedQty: true } },
+          stocks: { select: { branchId: true, qty: true, reservedQty: true, senadoQty: true } },
         },
       },
       tnMapping: { select: { tnProductId: true } },

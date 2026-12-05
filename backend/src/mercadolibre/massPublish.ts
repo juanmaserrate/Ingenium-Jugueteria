@@ -251,7 +251,7 @@ async function runAnalysis(j: Job) {
         select: {
           id: true, name: true, attributes: true, barcode: true, code: true, isDefault: true, priceOverride: true,
           mlMapping: { select: { id: true } },
-          stocks: { select: { qty: true, reservedQty: true } },
+          stocks: { select: { qty: true, reservedQty: true, senadoQty: true } },
         },
       },
     },
@@ -270,7 +270,7 @@ async function runAnalysis(j: Job) {
       variants: p.variants.map((v) => ({
         id: v.id,
         value: variantValue(v as any),
-        stock: v.stocks.reduce((s, st) => s + Math.max(0, st.qty - st.reservedQty), 0),
+        stock: v.stocks.reduce((s, st) => s + Math.max(0, st.qty - st.reservedQty - st.senadoQty), 0),
         linked: !!v.mlMapping,
         price: Number(v.priceOverride ?? p.price) || 0,
         hasGtin: [v.barcode, v.code, single ? p.code : null].some((c) => isValidGtin(String(c ?? '').trim())),

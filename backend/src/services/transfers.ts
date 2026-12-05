@@ -4,6 +4,7 @@ import { nextCounter } from './counters.js';
 import { adjustStock } from './stock.js';
 import { enqueueSync } from '../sync/queue.js';
 import { ValidationError } from '../utils/errors.js';
+import { moveSenaItemOnTransfer } from './senas.js';
 
 export type TransferItem = { variantId: string; qty: number; [k: string]: unknown };
 
@@ -44,7 +45,7 @@ export async function createTransfer(input: {
   // al momento de crear. La validación atómica real se hace al confirmar.
   for (const it of items) {
     const st = await prisma.stock.findUnique({ where: { id: `${it.variantId}|${fromBranch}` } });
-    const avail = (st?.qty ?? 0);
+    const avail = (st?.qty ?? 0) - (st?.reservedQty ?? 0) - (st?.senadoQty ?? 0);
     if (avail < it.qty) {
       throw new ValidationError(`No hay stock suficiente en el origen para transferir (disponible ${avail}, pedís ${it.qty})`);
     }
@@ -87,6 +88,8 @@ export async function confirmTransfer(id: string, userId?: string) {
       const qty = Math.trunc(Number(it.qty));
       await adjustStock(it.variantId, t.fromBranch, -qty, { userId, reason: `Transfer #${t.number} to ${t.toBranch}`, skipTnSync: true, noNegative: true, tx });
       await adjustStock(it.variantId, t.toBranch, qty, { userId, reason: `Transfer #${t.number} from ${t.fromBranch}`, skipTnSync: true, tx });
+      // Producto señado: lo apartado pasa del origen al destino (la sucursal de la seña).
+      if (it.senaItemId) await moveSenaItemOnTransfer(String(it.senaItemId), t.fromBranch, t.toBranch, tx);
     }
   });
 
@@ -101,6 +104,8 @@ export async function resolveTransfer(id: string, status: 'rejected' | 'cancelle
     data: { status, reason: opts.reason ?? null, confirmedBy: opts.userId ?? null, confirmedAt: new Date() },
   });
   if (res.count !== 1) throw new ValidationError('Solo se puede rechazar/cancelar una transferencia pendiente');
+  // Si traía productos señados, siguen apartados en el origen (la seña no se pierde).
+  await prisma.senaItem.updateMany({ where: { transferId: id, status: 'in_transfer' }, data: { status: 'reserved', transferId: null } });
   return prisma.transfer.findUnique({ where: { id } });
 }
 

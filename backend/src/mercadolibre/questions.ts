@@ -48,7 +48,7 @@ type ProductInfo = {
 async function linkedProducts(itemIds: string[]): Promise<Map<string, ProductInfo>> {
   const out = new Map<string, ProductInfo>();
   if (!itemIds.length) return out;
-  const variantSel = { id: true, name: true, isDefault: true, stocks: { select: { branchId: true, qty: true, reservedQty: true } } } as const;
+  const variantSel = { id: true, name: true, isDefault: true, stocks: { select: { branchId: true, qty: true, reservedQty: true, senadoQty: true } } } as const;
   const productSel = { id: true, name: true, code: true, price: true, promotionalPrice: true } as const;
 
   const [vMaps, pMaps, branches] = await Promise.all([
@@ -64,13 +64,13 @@ async function linkedProducts(itemIds: string[]): Promise<Map<string, ProductInf
   ]);
   const branchName = new Map(branches.map((b) => [b.id, b.name]));
 
-  const build = (product: { id: string; name: string; code: string; price: number; promotionalPrice: number | null }, variants: Array<{ name: string; stocks: Array<{ branchId: string; qty: number; reservedQty: number }> }>): ProductInfo => {
+  const build = (product: { id: string; name: string; code: string; price: number; promotionalPrice: number | null }, variants: Array<{ name: string; stocks: Array<{ branchId: string; qty: number; reservedQty: number; senadoQty: number }> }>): ProductInfo => {
     const byBranch = new Map<string, number>();
     const perVariant: Array<{ name: string; qty: number }> = [];
     for (const v of variants) {
       let vq = 0;
       for (const s of v.stocks) {
-        const q = Math.max(0, s.qty - s.reservedQty);
+        const q = Math.max(0, s.qty - s.reservedQty - s.senadoQty);
         vq += q;
         byBranch.set(s.branchId, (byBranch.get(s.branchId) ?? 0) + q);
       }
