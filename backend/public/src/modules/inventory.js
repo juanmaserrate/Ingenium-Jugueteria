@@ -2532,6 +2532,9 @@ function toFrontTransfer(t) {
     status: t.status || 'confirmed',
     confirmed_at: t.confirmedAt || null,
     reason: t.reason || null,
+    // Pedido generado por una seña: lo pide la sucursal de la seña (destino) y lo APRUEBA
+    // la sucursal que tiene el producto (origen). Al aprobar, el stock pasa y queda señado.
+    sena: (t.items || []).some(i => i && i.senaItemId) || /^Seña #/.test(t.notes || ''),
   };
 }
 
@@ -2563,7 +2566,8 @@ async function renderTransfers(container) {
   const vMap = {};
   for (const p of products) for (const v of (p.variants || [])) vMap[v.id] = p;
   const me = activeBranchId();
-  const pendingForMe = transfers.filter(t => t.status === 'pending' && t.to_branch === me).length;
+  const pendingForMe = transfers.filter(t => t.status === 'pending' && !t.sena && t.to_branch === me).length;
+  const toApprove = transfers.filter(t => t.status === 'pending' && t.sena && t.from_branch === me).length;
 
   container.innerHTML = `
     ${localTransfers.length ? `
@@ -2572,7 +2576,7 @@ async function renderTransfers(container) {
       <button id="tr-migrate" class="ing-btn-secondary !py-1.5 !px-3 text-sm shrink-0">Archivar registro local</button>
     </div>` : ''}
     <div class="flex justify-between items-center mb-3 flex-wrap gap-2">
-      <h2 class="text-xl font-black">Transferencias entre sucursales${pendingForMe ? ` · <span class="text-amber-600">${pendingForMe} pendiente(s) de recibir</span>` : ''}</h2>
+      <h2 class="text-xl font-black">Transferencias entre sucursales${pendingForMe ? ` · <span class="text-amber-600">${pendingForMe} pendiente(s) de recibir</span>` : ''}${toApprove ? ` · <span class="text-indigo-700">${toApprove} de seña para aprobar</span>` : ''}</h2>
       <button id="tr-new" class="ing-btn-primary text-sm"><span class="material-symbols-outlined align-middle text-base">add</span> Nueva transferencia</button>
     </div>
     <div class="ing-card p-2.5 mb-4">
@@ -2599,12 +2603,22 @@ async function renderTransfers(container) {
               const st = TR_STATUS[t.status] || { label: t.status, cls: 'bg-[#fff1e6] text-[#7d6c5c]' };
               const isDest = t.to_branch === me, isOrigin = t.from_branch === me;
               const acciones = [];
-              if (t.status === 'pending' && isDest) {
-                acciones.push(`<button data-confirm="${t.id}" class="ing-btn-primary !py-1 !px-2 text-xs">Recibir</button>`);
-                acciones.push(`<button data-reject="${t.id}" class="ing-btn-secondary !py-1 !px-2 text-xs">Rechazar</button>`);
-              }
-              if (t.status === 'pending' && isOrigin) {
-                acciones.push(`<button data-cancel="${t.id}" class="ing-btn-secondary !py-1 !px-2 text-xs">Cancelar</button>`);
+              if (t.status === 'pending' && t.sena) {
+                // De seña: aprueba la sucursal que tiene el producto (origen).
+                if (isOrigin) {
+                  acciones.push(`<button data-confirm="${t.id}" data-sena="1" class="ing-btn-primary !py-1 !px-2 text-xs">Aprobar</button>`);
+                  acciones.push(`<button data-reject="${t.id}" data-sena="1" class="ing-btn-secondary !py-1 !px-2 text-xs">Rechazar</button>`);
+                } else if (isDest) {
+                  acciones.push(`<span class="text-[11px] text-[#7d6c5c]">Esperando aprobación de ${escapeAttr(brMap[t.from_branch] || 'la otra sucursal')}</span>`);
+                }
+              } else {
+                if (t.status === 'pending' && isDest) {
+                  acciones.push(`<button data-confirm="${t.id}" class="ing-btn-primary !py-1 !px-2 text-xs">Recibir</button>`);
+                  acciones.push(`<button data-reject="${t.id}" class="ing-btn-secondary !py-1 !px-2 text-xs">Rechazar</button>`);
+                }
+                if (t.status === 'pending' && isOrigin) {
+                  acciones.push(`<button data-cancel="${t.id}" class="ing-btn-secondary !py-1 !px-2 text-xs">Cancelar</button>`);
+                }
               }
               acciones.push(`<button data-print="${t.id}" title="Remito" class="p-1.5 hover:bg-[#fff1e6] rounded-full"><span class="material-symbols-outlined text-base">print</span></button>`);
               return `
@@ -2613,7 +2627,7 @@ async function renderTransfers(container) {
                 <td class="text-xs">${new Date(t.datetime).toLocaleString('es-AR')}</td>
                 <td>${brMap[t.from_branch] || '-'}</td>
                 <td>${brMap[t.to_branch] || '-'}</td>
-                <td>${t.items.length} producto(s)</td>
+                <td>${t.items.length} producto(s)${t.sena ? ` <span class="ml-1 px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold">${escapeAttr(t.notes || 'Seña')}</span>` : ''}</td>
                 <td><span class="px-2 py-1 rounded-full font-bold uppercase text-[10px] ${st.cls}">${st.label}</span></td>
                 <td class="text-right"><div class="flex gap-1 justify-end items-center">${acciones.join('')}</div></td>
               </tr>`;
@@ -2634,8 +2648,8 @@ async function renderTransfers(container) {
   ['trf-from','trf-to','trf-branch','trf-status'].forEach(id => container.querySelector('#'+id).addEventListener('change', onFilter));
   container.querySelector('#trf-clear').addEventListener('click', () => { transferFilters.from = transferFilters.to = transferFilters.branch = transferFilters.status = ''; renderTransfers(container); });
   // Acciones confirmar/rechazar/cancelar
-  container.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => transferAction(b.dataset.confirm, 'confirm', container)));
-  container.querySelectorAll('[data-reject]').forEach(b => b.addEventListener('click', () => transferAction(b.dataset.reject, 'reject', container)));
+  container.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => transferAction(b.dataset.confirm, 'confirm', container, !!b.dataset.sena)));
+  container.querySelectorAll('[data-reject]').forEach(b => b.addEventListener('click', () => transferAction(b.dataset.reject, 'reject', container, !!b.dataset.sena)));
   container.querySelectorAll('[data-cancel]').forEach(b => b.addEventListener('click', () => transferAction(b.dataset.cancel, 'cancel', container)));
   container.querySelector('#tr-migrate')?.addEventListener('click', async (ev) => {
     ev.currentTarget.disabled = true;
@@ -2661,8 +2675,12 @@ async function renderTransfers(container) {
 }
 
 // Confirmar / rechazar / cancelar una transferencia pendiente.
-async function transferAction(id, action, container) {
-  const labels = { confirm: ['Recibir transferencia', '¿Confirmás la recepción? Recién ahí se mueve el stock a esta sucursal.', 'Recibir', 'confirm'],
+async function transferAction(id, action, container, sena = false) {
+  const labels = sena ? {
+    // Pedido de una seña: aprueba la sucursal que tiene el producto.
+    confirm: ['Aprobar transferencia de seña', '¿Aprobás enviar estos productos? El stock pasa a la otra sucursal y queda señado para el cliente.', 'Aprobar', 'confirm'],
+    reject: ['Rechazar transferencia de seña', '¿Rechazás el envío? No se mueve stock y el producto sigue apartado acá para esa seña.', 'Rechazar', 'reject'],
+  } : { confirm: ['Recibir transferencia', '¿Confirmás la recepción? Recién ahí se mueve el stock a esta sucursal.', 'Recibir', 'confirm'],
                    reject: ['Rechazar transferencia', '¿Rechazás esta transferencia? No se mueve stock.', 'Rechazar', 'reject'],
                    cancel: ['Cancelar transferencia', '¿Cancelás esta transferencia pendiente? No se mueve stock.', 'Cancelar', 'cancel'] };
   const [title, message, confirmLabel, ep] = labels[action];
@@ -2670,7 +2688,7 @@ async function transferAction(id, action, container) {
   if (!ok) return;
   try {
     await api(`/api/transfers/${encodeURIComponent(id)}/${ep}`, { method: 'POST', body: {} });
-    toast(action === 'confirm' ? 'Transferencia recibida · stock actualizado' : action === 'reject' ? 'Transferencia rechazada' : 'Transferencia cancelada', 'success');
+    toast(action === 'confirm' ? (sena ? 'Transferencia aprobada · el stock pasó y quedó señado' : 'Transferencia recibida · stock actualizado') : action === 'reject' ? 'Transferencia rechazada' : 'Transferencia cancelada', 'success');
     renderTransfers(container);
   } catch (e) {
     toast(e?.message || 'No se pudo completar la acción', 'error');
