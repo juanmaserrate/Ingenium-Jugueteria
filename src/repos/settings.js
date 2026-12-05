@@ -5,15 +5,23 @@
 import { api } from '../core/api.js';
 
 let _cache = null;
+let _loading = null; // consulta en curso: las llamadas simultáneas comparten una sola
 
 async function loadAll(force = false) {
   if (_cache && !force) return _cache;
-  try {
-    _cache = (await api('/api/settings')) || {};
-  } catch {
-    _cache = _cache || {};
+  if (!_loading) {
+    _loading = (async () => {
+      try {
+        _cache = (await api('/api/settings')) || {};
+      } catch {
+        _cache = _cache || {};
+      } finally {
+        _loading = null;
+      }
+      return _cache;
+    })();
   }
-  return _cache;
+  return _loading;
 }
 
 // Devuelve el VALOR de una clave (no el registro). fallback si no existe.
