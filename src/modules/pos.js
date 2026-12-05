@@ -1679,31 +1679,45 @@ async function openPosSenaModal(root) {
 
   const br = activeBranchId();
   const branches = await posBranches();
+  // Esta sucursal primero, después las demás.
+  const order = [br, ...branches.map(b => b.id).filter(id => id !== br)];
   const bName = (id) => (branches.find(b => b.id === id)?.name) || id;
   const methods = await loadSenaMethods();
   const totals = Sales.computeTotals(sale);
-  const from = sale.items.map(() => br);
+
+  // Reparto automático de cada producto: primero lo que hay libre en esta sucursal y lo que
+  // falta, de las otras (en orden). alloc[i][branchId] = unidades que salen de esa sucursal.
+  const free = sale.items.map(it => Object.fromEntries(order.map(b => [b, Math.max(0, freeStockOf(it, b))])));
+  const autoAlloc = (i) => {
+    let left = Number(sale.items[i].qty) || 0;
+    const a = {};
+    for (const b of order) { const take = Math.min(left, free[i][b]); a[b] = take; left -= take; }
+    if (left > 0) a[br] += left; // no alcanza en ninguna: el faltante queda en esta sucursal (se avisa)
+    return a;
+  };
+  const alloc = sale.items.map((_, i) => autoAlloc(i));
+  let manual = false;
 
   return openModal({
     title: 'Seña',
     size: 'lg',
     bodyHTML: `
       <div class="text-sm mb-3">Cliente: <b>${escapeHtml(c.name)}</b>${c.documentNumber ? ' · Doc ' + escapeHtml(c.documentNumber) : ''}</div>
-      <label class="flex items-center gap-2 text-sm font-bold mb-2 cursor-pointer"><input type="checkbox" id="sn-other" class="rounded text-[#d82f1e] focus:ring-[#d82f1e]" /> De otra sucursal</label>
-      <div class="text-[11px] text-[#7d6c5c] mb-2" id="sn-other-hint">Los productos se apartan en ${escapeHtml(bName(br))}.</div>
-      <div class="ing-card overflow-hidden">
+      <div class="ing-card overflow-auto">
         <table class="ing-table w-full text-sm">
-          <thead><tr><th>Producto</th><th class="text-center">Cant.</th><th class="sn-from-col hidden">Sale de</th><th class="text-center">Disponible</th></tr></thead>
+          <thead><tr><th>Producto</th><th class="text-center">Cant.</th>${order.map(b => `<th class="text-center">De ${escapeHtml(bName(b))}</th>`).join('')}<th></th></tr></thead>
           <tbody>
             ${sale.items.map((it, i) => `<tr>
               <td>${escapeHtml(it.name)}</td>
-              <td class="text-center">${Number(it.qty)}</td>
-              <td class="sn-from-col hidden"><select data-sn-from="${i}" class="ing-input !py-1">${branches.map(b => `<option value="${b.id}" ${b.id === br ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}</select></td>
-              <td class="text-center" data-sn-free="${i}"></td>
+              <td class="text-center font-black">${Number(it.qty)}</td>
+              ${order.map(b => `<td class="text-center"><input type="number" min="0" step="1" data-sn-q="${i}" data-sn-b="${b}" class="ing-input !py-1 w-16 text-center" disabled /><div class="text-[10px] text-[#7d6c5c]">disp. ${free[i][b]}</div></td>`).join('')}
+              <td data-sn-st="${i}" class="text-xs whitespace-nowrap"></td>
             </tr>`).join('')}
           </tbody>
         </table>
       </div>
+      <label class="flex items-center gap-2 text-sm font-bold mt-2 cursor-pointer"><input type="checkbox" id="sn-other" class="rounded text-[#d82f1e] focus:ring-[#d82f1e]" /> De otra sucursal: elegir a mano cuántas salen de cada una</label>
+      <div class="text-[11px] text-[#7d6c5c]">El sistema primero usa lo que hay en ${escapeHtml(bName(br))} y lo que falta lo pide a la otra sucursal.</div>
       <div class="grid grid-cols-2 gap-3 mt-3">
         <div>
           <label class="block text-xs font-bold text-[#7d6c5c] uppercase mb-1">Monto de la seña *</label>
@@ -1722,49 +1736,70 @@ async function openPosSenaModal(root) {
     onOpen: (m, close) => {
       const other = m.querySelector('#sn-other');
       const sel = m.querySelector('#sn-method');
-      const drawFree = () => {
-        sale.items.forEach((it, i) => {
-          const f = freeStockOf(it, from[i]);
-          const cell = m.querySelector(`[data-sn-free="${i}"]`);
-          cell.innerHTML = `<span class="${f < Number(it.qty) ? 'text-red-600 font-black' : 'text-green-700 font-bold'}">${Math.max(0, f)}</span> <span class="text-[11px] text-[#7d6c5c]">en ${escapeHtml(bName(from[i]))}</span>`;
-        });
-        const away = [...new Set(from.filter(b => b !== br))];
-        const hint = m.querySelector('#sn-transfer-hint');
-        hint.classList.toggle('hidden', !away.length);
-        hint.textContent = away.length ? `Se va a crear una transferencia pendiente desde ${away.map(bName).join(' y ')} hacia ${bName(br)}. Cuando la aprueben, los productos quedan señados acá.` : '';
+      // Problema de cada fila: la suma no da la cantidad o se pide más de lo disponible.
+      const rowIssue = (i) => {
+        const want = Number(sale.items[i].qty) || 0;
+        const sum = order.reduce((n, b) => n + (alloc[i][b] || 0), 0);
+        if (sum !== want) return `Suman ${sum} de ${want}`;
+        const over = order.find(b => (alloc[i][b] || 0) > free[i][b]);
+        if (over) return `En ${bName(over)} hay ${free[i][over]} disponible(s)`;
+        return '';
       };
+      const draw = () => {
+        sale.items.forEach((it, i) => {
+          order.forEach(b => {
+            const inp = m.querySelector(`[data-sn-q="${i}"][data-sn-b="${b}"]`);
+            if (document.activeElement !== inp) inp.value = alloc[i][b] || 0;
+            inp.disabled = !manual;
+          });
+          const issue = rowIssue(i);
+          m.querySelector(`[data-sn-st="${i}"]`).innerHTML = issue
+            ? `<span class="text-red-600 font-bold">${escapeHtml(issue)}</span>`
+            : '<span class="text-green-700 font-bold">OK</span>';
+        });
+        // Transferencias que se van a pedir: por sucursal de origen.
+        const asks = order.filter(b => b !== br).map(b => ({ b, n: sale.items.reduce((s, _, i) => s + (alloc[i][b] || 0), 0) })).filter(x => x.n > 0);
+        const hint = m.querySelector('#sn-transfer-hint');
+        hint.classList.toggle('hidden', !asks.length);
+        hint.textContent = asks.length ? `Se va a pedir una transferencia: ${asks.map(x => `${x.n} unidad(es) de ${bName(x.b)}`).join(' y ')} hacia ${bName(br)}. Cuando la aprueben, quedan señadas acá.` : '';
+      };
+      m.querySelectorAll('[data-sn-q]').forEach(inp => inp.addEventListener('input', () => {
+        const i = Number(inp.dataset.snQ);
+        alloc[i][inp.dataset.snB] = Math.max(0, Math.floor(Number(inp.value) || 0));
+        draw();
+      }));
       other.addEventListener('change', () => {
-        m.querySelectorAll('.sn-from-col').forEach(el => el.classList.toggle('hidden', !other.checked));
-        m.querySelector('#sn-other-hint').classList.toggle('hidden', other.checked);
-        if (!other.checked) { from.fill(br); m.querySelectorAll('[data-sn-from]').forEach(s => { s.value = br; }); }
-        drawFree();
+        manual = other.checked;
+        if (!manual) sale.items.forEach((_, i) => { alloc[i] = autoAlloc(i); });
+        draw();
       });
-      m.querySelectorAll('[data-sn-from]').forEach(s => s.addEventListener('change', () => { from[Number(s.dataset.snFrom)] = s.value; drawFree(); }));
       const drawCash = () => {
         const cash = sel.options[sel.selectedIndex]?.dataset.cash === '1';
         m.querySelector('#sn-cash-hint').textContent = cash ? 'Efectivo: la seña entra a la caja de esta sucursal.' : 'Este medio no mueve la caja.';
       };
       sel.addEventListener('change', drawCash); drawCash();
-      drawFree();
+      draw();
       m.querySelector('[data-act="cancel"]').addEventListener('click', () => close(null));
       let busy = false;
       m.querySelector('[data-act="ok"]').addEventListener('click', async () => {
         if (busy) return;
         const amount = Number(m.querySelector('#sn-amt').value) || 0;
         if (amount <= 0) { toast('Ingresá el monto de la seña', 'warn'); m.querySelector('#sn-amt').focus(); return; }
-        const short = sale.items.findIndex((it, i) => freeStockOf(it, from[i]) < Number(it.qty));
-        if (short >= 0) { toast(`"${sale.items[short].name}" no tiene stock disponible en ${bName(from[short])}`, 'error'); return; }
+        const badRow = sale.items.findIndex((_, i) => rowIssue(i));
+        if (badRow >= 0) { toast(`"${sale.items[badRow].name}": ${rowIssue(badRow)}`, 'error'); return; }
         const opt = sel.options[sel.selectedIndex];
         const note = sale.items.map(it => `${Number(it.qty)} x ${it.name}`).join(', ').slice(0, 480);
+        const items = [];
+        sale.items.forEach((it, i) => order.forEach(b => { const q = alloc[i][b] || 0; if (q > 0) items.push({ variantId: it.variant_id, qty: q, fromBranchId: b }); }));
         busy = true;
         const btn = m.querySelector('[data-act="ok"]'); btn.disabled = true; btn.textContent = 'Guardando…';
         try {
           const sena = await Senas.create({
             customerId: c.id, amount, branchId: br,
-            methodId: sel.value, methodName: opt.text, affectsCash: opt.dataset.cash === '1', note,
-            items: sale.items.map((it, i) => ({ variantId: it.variant_id, qty: Number(it.qty), fromBranchId: from[i] })),
+            methodId: sel.value, methodName: opt.text, affectsCash: opt.dataset.cash === '1', note, items,
           });
-          toast(`Seña #${sena.number} creada (${money(amount)}). Productos apartados${from.some(b => b !== br) ? ' · transferencia pendiente creada' : ''}`, 'success');
+          const away = items.some(x => x.fromBranchId !== br);
+          toast(`Seña #${sena.number} creada (${money(amount)}). Productos apartados${away ? ' · transferencia pedida a la otra sucursal' : ''}`, 'success');
           close(sena);
           if (state.senas) delete state.senas[c.id];
           t.sale = emptySale();
