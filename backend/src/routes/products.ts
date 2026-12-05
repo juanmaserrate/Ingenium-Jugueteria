@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireRole } from '../auth/jwt.js';
 import {
   listProducts,
+  listProductChanges,
   getProduct,
   createProduct,
   updateProduct,
@@ -60,6 +61,12 @@ export async function productsRoutes(app: FastifyInstance) {
   app.addHook('preHandler', app.authenticate);
 
   app.get('/products', async () => listProducts());
+
+  // Listado incremental: todo (sin since) o solo lo que cambió desde la última vez.
+  app.get('/products/changes', async (req) => {
+    const q = z.object({ since: z.coerce.number().optional() }).parse(req.query ?? {});
+    return listProductChanges(q.since);
+  });
 
   // Miniaturas (1ra foto) de una tanda de productos: la grilla de Inventario las pide de a página.
   app.post('/products/thumbs', async (req) => {

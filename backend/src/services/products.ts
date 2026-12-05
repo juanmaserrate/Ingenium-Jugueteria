@@ -51,9 +51,11 @@ export async function listProducts() {
   // `description` (~6.6 MB del total), SEO, medidas, handle, video, tnCategoryIds— que se
   // trae recién en el form individual vía GET /products/:id. Sin esto el payload eran 17 MB
   // y congelaba el navegador al abrir Inventario. De `tnMapping` solo el id (vinculado o no).
-  return prisma.product.findMany({
-    where: { active: true },
-    select: {
+  return prisma.product.findMany({ where: { active: true }, select: LIST_SELECT, orderBy: { name: 'asc' } });
+}
+
+// Campos del listado (los mismos para la lista completa y para la incremental).
+const LIST_SELECT = {
       id: true,
       code: true,
       name: true,
@@ -85,9 +87,60 @@ export async function listProducts() {
       },
       tnMapping: { select: { tnProductId: true } },
       mlMapping: { select: { mlItemId: true } },
-    },
-    orderBy: { name: 'asc' },
-  });
+} as const;
+
+// Huella del listado: cantidades y sumas que el navegador puede recalcular sobre su copia.
+// Si no coincide con la del servidor, la copia quedó desfasada y se vuelve a bajar entera.
+async function listFingerprint(tx: any): Promise<string> {
+  const rows: any[] = await tx.$queryRaw`
+    SELECT
+      (SELECT count(*)::text FROM products WHERE active) AS np,
+      (SELECT count(*)::text FROM variants v JOIN products p ON p.id = v.product_id WHERE p.active) AS nv,
+      (SELECT count(*)::text || ':' || coalesce(sum(s.qty), 0)::text || ':' || coalesce(sum(s.reserved_qty), 0)::text || ':' || coalesce(sum(s.senado_qty), 0)::text
+         FROM stock s JOIN variants v ON v.id = s.variant_id JOIN products p ON p.id = v.product_id WHERE p.active) AS st,
+      (SELECT count(*)::text || ':' || coalesce(sum(substring(m.tn_product_id from '[0-9]+')::numeric), 0)::text
+         FROM product_tn_mapping m JOIN products p ON p.id = m.product_id WHERE p.active) AS tn,
+      (SELECT count(*)::text || ':' || coalesce(sum(substring(m.ml_item_id from '[0-9]+')::numeric), 0)::text
+         FROM product_meli_mapping m JOIN products p ON p.id = m.product_id WHERE p.active) AS ml`;
+  const r = rows[0] || {};
+  return [r.np, r.nv, r.st, r.tn, r.ml].join('|');
+}
+
+// Margen hacia atrás al pedir cambios: cubre transacciones que tardaron en confirmarse
+// (la fecha de modificación se fija antes del commit). Repetir filas no hace daño.
+const CHANGES_MARGIN_MS = 120_000;
+
+// Listado incremental: sin `since` devuelve todo; con `since` (el serverTime de la respuesta
+// anterior) solo los productos que cambiaron desde entonces —el producto, alguna variante,
+// su stock o su vínculo con TN/ML—, incluidos los dados de baja (active=false) para que el
+// navegador los quite. Los borrados definitivos se detectan por la huella (`check`).
+// Lectura en una sola foto de la base (RepeatableRead) para que filas y huella coincidan.
+export async function listProductChanges(since?: number) {
+  const serverTime = Date.now();
+  const full = !since || since <= 0 || since > serverTime;
+  return prisma.$transaction(async (tx) => {
+    let products;
+    if (full) {
+      products = await tx.product.findMany({ where: { active: true }, select: LIST_SELECT, orderBy: { name: 'asc' } });
+    } else {
+      const d = new Date(since! - CHANGES_MARGIN_MS);
+      products = await tx.product.findMany({
+        where: {
+          OR: [
+            { updatedAt: { gte: d } },
+            { variants: { some: { updatedAt: { gte: d } } } },
+            { variants: { some: { stocks: { some: { updatedAt: { gte: d } } } } } },
+            { tnMapping: { is: { createdAt: { gte: d } } } },
+            { mlMapping: { is: { createdAt: { gte: d } } } },
+          ],
+        },
+        select: LIST_SELECT,
+        orderBy: { name: 'asc' },
+      });
+    }
+    const check = await listFingerprint(tx);
+    return { serverTime, full, check, products };
+  }, { isolationLevel: 'RepeatableRead', timeout: 30_000, maxWait: 10_000 });
 }
 
 // Alta masiva idempotente (importación del consolidado). Saltea por `code` existente;

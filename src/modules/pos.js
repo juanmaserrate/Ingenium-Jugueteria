@@ -111,6 +111,14 @@ async function refreshData() {
   // y el POS avisa al intentar vender.
   let products = [], stocks = [], customers = [];
   state.offline = false;
+  // Todo se pide a la vez (antes esta tanda salía recién cuando terminaban los productos).
+  const extras = Promise.all([
+    Employees.list().catch(() => []),
+    Settings.getConfig('payment_methods', []).catch(() => []),
+    Settings.getActivePromos().catch(() => []),
+    Categories.list().catch(() => []),
+    Brands.list().catch(() => []),
+  ]);
   try {
     // Derivamos el stock de los productos ya traídos (cada uno trae _stocks) para evitar
     // una segunda lectura que podría devolver cache vieja por carrera.
@@ -124,13 +132,7 @@ async function refreshData() {
       throw e;
     }
   }
-  const [employees, paymentMethods, promos, categories, brands] = await Promise.all([
-    Employees.list().catch(() => []),
-    Settings.getConfig('payment_methods', []).catch(() => []),
-    Settings.getActivePromos().catch(() => []),
-    Categories.list().catch(() => []),
-    Brands.list().catch(() => []),
-  ]);
+  const [employees, paymentMethods, promos, categories, brands] = await extras;
   state.products = products;
   state.stocks = stocks;
   state.customers = customers || [];

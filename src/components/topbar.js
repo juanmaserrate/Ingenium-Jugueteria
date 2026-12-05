@@ -101,13 +101,20 @@ export async function mountTopbar(el) {
   const branches = await Auth.listBranches();
   const activeId = Auth.activeBranchId();
 
+  let renderSeq = 0;
   const render = async () => {
+    const mySeq = ++renderSeq;
     const hash = location.hash.slice(1) || '/dashboard';
     const base = '/' + (hash.split('/')[1] || 'dashboard');
     const pageLabel = PAGE_LABELS[base] || 'Ingenium';
-    const unread = (await Notif.listAll({ onlyUnread: true })).length;
+    // Las dos consultas a la vez (antes iban una atrás de la otra en cada cambio de pantalla).
+    const [unreadList, cashOpen] = await Promise.all([
+      Notif.listAll({ onlyUnread: true }).catch(() => []),
+      Cash.isDayOpen(Auth.activeBranchId()).catch(() => false),
+    ]);
+    if (mySeq !== renderSeq) return; // hubo otro render más nuevo mientras se consultaba
+    const unread = unreadList.length;
     const currentBranch = branches.find(b => b.id === Auth.activeBranchId());
-    const cashOpen = await Cash.isDayOpen(Auth.activeBranchId());
     // El alternador de sucursal es solo para el admin. Los demás operan en su
     // sucursal fija (la ven junto a su nombre, abajo a la derecha).
     const isAdmin = session?.role === 'admin';
@@ -227,11 +234,11 @@ export async function mountTopbar(el) {
     });
   };
 
-  await render();
   window.addEventListener('hashchange', render);
   on(EV.NOTIFICATION_NEW, render);
   on(EV.BRANCH_CHANGED, render);
   on(EV.CASH_MOVED, render);
+  await render();
 
   if (!_notifPollStarted) {
     _notifPollStarted = true;

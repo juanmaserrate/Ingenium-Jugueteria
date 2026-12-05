@@ -8,7 +8,7 @@
 //  El backend devuelve cada producto con variants[].id y variants[].stocks[], así que
 //  el front conoce el variantId leyendo del backend. El POS usa la variante "default".
 
-import { api } from '../core/api.js';
+import { api, getApiBase } from '../core/api.js';
 import { newId } from '../core/db.js';
 import { emit, EV } from '../core/events.js';
 
@@ -147,9 +147,196 @@ function indexCache(frontList) {
   };
 }
 
+// ───────────── Copia local de la lista con actualización incremental ─────────────
+// Antes cada pantalla (POS, Inventario, Devoluciones, Reportes) bajaba los ~12.000 productos
+// enteros cada vez (10 MB, ~2,5 s). Ahora se bajan una vez y después solo se piden los que
+// cambiaron desde la última consulta (GET /api/products/changes?since=). El dato sigue
+// siendo el del servidor en cada list(): solo se evita volver a transferir lo que no cambió.
+//
+// Resguardos:
+//  - El servidor manda una huella (cantidades y sumas de stock/vínculos). Después de aplicar
+//    los cambios se recalcula sobre la copia: si no coincide, se baja la lista entera.
+//  - Si ni recién bajada coincide (o falla dos veces seguidas), se desactiva lo incremental
+//    y todo funciona como antes (lista entera cada vez).
+//  - La copia se guarda en el navegador (IndexedDB aparte) para que F5 tampoco la rebaje;
+//    se descarta sola a las 12 horas y con el botón "Actualizar".
+const PC_VERSION = 1;
+const PC_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+const PC_DB = 'ingenium_products_cache';
+let _raw = null;       // Map id → fila del backend, en el orden del servidor. No se entrega afuera.
+let _since = 0;        // serverTime de la última respuesta aplicada
+let _fullAt = 0;       // cuándo se bajó entera por última vez
+let _deltaOff = false; // sin incremental por esta sesión (la huella no cierra)
+let _misses = 0;
+let _idbTried = false;
+let _running = null;
+let _next = null;
+
+function fingerprint(map) {
+  let np = 0, nv = 0, ns = 0, sq = 0, sr = 0, ss = 0, nt = 0, nm = 0;
+  let tn = 0n, ml = 0n;
+  const digits = (s) => { const m = /[0-9]+/.exec(String(s ?? '')); return m ? BigInt(m[0]) : 0n; };
+  for (const p of map.values()) {
+    np++;
+    for (const v of p.variants || []) {
+      nv++;
+      for (const s of v.stocks || []) { ns++; sq += s.qty || 0; sr += s.reservedQty || 0; ss += s.senadoQty || 0; }
+    }
+    if (p.tnMapping) { nt++; tn += digits(p.tnMapping.tnProductId); }
+    if (p.mlMapping) { nm++; ml += digits(p.mlMapping.mlItemId); }
+  }
+  return [np, nv, `${ns}:${sq}:${sr}:${ss}`, `${nt}:${tn}`, `${nm}:${ml}`].join('|');
+}
+
+async function fetchFull() {
+  let r;
+  try {
+    r = await api('/api/products/changes');
+  } catch (e) {
+    // Servidor sin el listado incremental: lista entera de siempre.
+    if (e?.status !== 404 && e?.status !== 400) throw e;
+    const arr = (await api('/api/products')) || [];
+    _raw = new Map(arr.map((p) => [p.id, p]));
+    _since = 0; _fullAt = Date.now(); _deltaOff = true;
+    return;
+  }
+  const map = new Map();
+  for (const p of r.products || []) map.set(p.id, p);
+  _raw = map; _since = Number(r.serverTime) || 0; _fullAt = Date.now();
+  if (!_since || fingerprint(map) !== r.check) _deltaOff = true;
+  else { _misses = 0; persistFull(); }
+}
+
+async function fetchDelta() {
+  const r = await api(`/api/products/changes?since=${_since}`);
+  if (r.full) return fetchFull();
+  const changed = [], removed = [];
+  for (const p of r.products || []) {
+    if (p.active === false) { if (_raw.delete(p.id)) removed.push(p.id); }
+    else { _raw.set(p.id, p); changed.push(p); }
+  }
+  if (fingerprint(_raw) !== r.check) {
+    // La copia quedó desfasada (p. ej. un borrado definitivo): se baja entera.
+    if (++_misses >= 2) _deltaOff = true;
+    return fetchFull();
+  }
+  _since = Number(r.serverTime) || _since;
+  persistDelta(changed, removed);
+}
+
+async function runSync() {
+  if (!_raw && !_idbTried) { _idbTried = true; await loadFromIdb(); }
+  const needFull = !_raw || _deltaOff || !_since || (Date.now() - _fullAt > PC_MAX_AGE_MS);
+  if (needFull) await fetchFull(); else await fetchDelta();
+  return [..._raw.values()];
+}
+
+// Cada llamada recibe datos consultados DESPUÉS de haber sido hecha: si ya hay una consulta
+// en curso (que pudo salir antes de, por ejemplo, una venta recién confirmada), se espera y
+// se hace otra; las llamadas que llegan mientras tanto comparten esa.
+function syncRaw() {
+  const start = () => { _running = runSync().finally(() => { _running = null; }); return _running; };
+  if (!_running) return start();
+  if (!_next) _next = _running.catch(() => null).then(() => { _next = null; return start(); });
+  return _next;
+}
+
+// --- Guardado en el navegador (falla en silencio: sin esto solo se pierde la ventaja tras F5) ---
+let _pcDb = null;
+let _pcQueue = Promise.resolve();
+let _pcMetaAt = 0;
+function pcOpen() {
+  if (_pcDb) return _pcDb;
+  _pcDb = new Promise((res, rej) => {
+    const rq = indexedDB.open(PC_DB, 1);
+    rq.onupgradeneeded = () => { rq.result.createObjectStore('rows', { keyPath: 'id' }); rq.result.createObjectStore('meta'); };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+    rq.onblocked = () => rej(new Error('blocked'));
+  });
+  _pcDb.catch(() => { _pcDb = null; });
+  return _pcDb;
+}
+function pcTx(db, mode, fn) {
+  return new Promise((res, rej) => {
+    const tx = db.transaction(['rows', 'meta'], mode);
+    let out;
+    tx.oncomplete = () => res(out);
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error || new Error('abort'));
+    out = fn(tx.objectStore('rows'), tx.objectStore('meta'));
+  });
+}
+function pcEnqueue(job) {
+  _pcQueue = _pcQueue.then(job).catch(() => null);
+}
+function pcMeta() {
+  return { v: PC_VERSION, base: getApiBase(), since: _since, fullAt: _fullAt, order: [..._raw.keys()] };
+}
+function persistFull() {
+  const rows = [..._raw.values()];
+  const meta = pcMeta();
+  pcEnqueue(async () => {
+    // Después de que la pantalla ya cargó, y de a tandas, para no trabar lo que se está usando.
+    await new Promise((r) => setTimeout(r, 4000));
+    const db = await pcOpen();
+    await pcTx(db, 'readwrite', (rs, ms) => { ms.delete('meta'); rs.clear(); });
+    for (let i = 0; i < rows.length; i += 400) {
+      const part = rows.slice(i, i + 400);
+      await pcTx(db, 'readwrite', (rs) => { for (const r of part) rs.put(r); });
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await pcTx(db, 'readwrite', (rs, ms) => { ms.put(meta, 'meta'); });
+    _pcMetaAt = Date.now();
+  });
+}
+function persistDelta(changed, removed) {
+  if (!changed.length && !removed.length && Date.now() - _pcMetaAt < 5 * 60 * 1000) return;
+  const meta = pcMeta();
+  pcEnqueue(async () => {
+    const db = await pcOpen();
+    await pcTx(db, 'readwrite', (rs, ms) => {
+      // Solo si hay una copia completa guardada (si no, la próxima carga la baja entera).
+      const g = ms.get('meta');
+      g.onsuccess = () => {
+        if (!g.result) return;
+        for (const r of changed) rs.put(r);
+        for (const id of removed) rs.delete(id);
+        ms.put(meta, 'meta');
+      };
+    });
+    _pcMetaAt = Date.now();
+  });
+}
+async function loadFromIdb() {
+  try {
+    const db = await pcOpen();
+    let meta = null, rows = [];
+    await pcTx(db, 'readonly', (rs, ms) => {
+      const g = ms.get('meta');
+      g.onsuccess = () => {
+        meta = g.result || null;
+        if (!meta) return;
+        const a = rs.getAll();
+        a.onsuccess = () => { rows = a.result || []; };
+      };
+    });
+    if (!meta || meta.v !== PC_VERSION || meta.base !== getApiBase() || !meta.since) return;
+    if (Date.now() - meta.fullAt > PC_MAX_AGE_MS || !rows.length) return;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const map = new Map();
+    for (const id of meta.order || []) { const r = byId.get(id); if (r) { map.set(id, r); byId.delete(id); } }
+    for (const [id, r] of byId) map.set(id, r);
+    _raw = map; _since = meta.since; _fullAt = meta.fullAt;
+  } catch { /* sin copia guardada: se baja entera */ }
+}
+function forgetRow(id) {
+  if (!_raw?.delete(id)) return;
+  pcEnqueue(async () => { const db = await pcOpen(); await pcTx(db, 'readwrite', (rs) => { rs.delete(id); }); });
+}
+
 export async function list() {
-  const raw = await api('/api/products');
-  const arr = raw || [];
+  const arr = await syncRaw();
   // Procesar en tandas cediendo el control al navegador cada 1024, así normalizar ~12k
   // productos no congela la pantalla al abrir Inventario (antes era un map sincrónico).
   const front = [];
@@ -167,6 +354,8 @@ export async function list() {
 export function clearCache() {
   _cache = { list: [], byId: new Map(), at: 0 };
   _tnCatalog = null;
+  // También la copia incremental: la próxima lectura baja la lista entera del servidor.
+  _raw = null; _since = 0; _fullAt = 0; _idbTried = true; _deltaOff = false; _misses = 0;
 }
 
 // Stock plano [{product_id, branch_id, qty, reserved_qty}] derivado de la última lista.
@@ -254,6 +443,7 @@ export async function remove(id, { keepTn = false } = {}) {
   }
   _cache.byId.delete(id);
   _cache.list = _cache.list.filter((p) => p.id !== id);
+  forgetRow(id);
   emit(EV.PRODUCT_UPDATED, { id });
 }
 

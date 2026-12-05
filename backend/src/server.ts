@@ -105,12 +105,34 @@ async function main() {
   const frontendRoot = candidates.find((p) => existsSync(path.join(p, 'index.html')));
   if (frontendRoot) {
     app.log.info({ frontendRoot }, 'Serving static frontend');
+    // Identificador de la versión desplegada. El navegador guarda los archivos del sistema
+    // (JS/CSS) mientras este valor no cambie, y los vuelve a bajar todos cuando cambia: así
+    // carga rápido sin mezclar archivos de versiones distintas.
+    const buildId = String(process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_GIT_COMMIT_SHA || Date.now());
+    // Lista de archivos del sistema, para que el navegador los guarde todos de una vez.
+    const { readdirSync } = await import('node:fs');
+    const assetFiles: string[] = [];
+    const walk = (rel: string) => {
+      let entries: import('node:fs').Dirent[] = [];
+      try { entries = readdirSync(path.join(frontendRoot, rel), { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        const r = `${rel}/${e.name}`;
+        if (e.isDirectory()) walk(r);
+        else if (/\.(js|css)$/.test(e.name)) assetFiles.push(r);
+      }
+    };
+    walk('src'); walk('assets');
+    app.get('/asset-manifest.json', async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store').header('X-Ingenium-Build', buildId);
+      return { build: buildId, files: assetFiles.map((f) => `/${f}`) };
+    });
     await app.register(staticPlugin, {
       root: frontendRoot,
       prefix: '/',
       decorateReply: false,
       index: ['index.html'],
       setHeaders: (res, filePath) => {
+        res.setHeader('X-Ingenium-Build', buildId);
         if (filePath.endsWith('.html')) {
           res.setHeader('Cache-Control', 'no-cache');
         }

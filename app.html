@@ -8,6 +8,32 @@
   <title>Ingenium | Sistema</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23d82f1e'/%3E%3Ctext x='50' y='66' font-family='sans-serif' font-size='60' font-weight='900' text-anchor='middle' fill='white'%3EI%3C/text%3E%3C/svg%3E" />
   <!-- P-5: preconnect a CDNs de terceros para reducir LCP -->
+  <!-- Los archivos del arranque y del POS se piden todos juntos (no de a tandas) -->
+  <link rel="modulepreload" href="./src/core/auth.js" />
+  <link rel="modulepreload" href="./src/core/router.js" />
+  <link rel="modulepreload" href="./src/core/notifications.js" />
+  <link rel="modulepreload" href="./src/core/db.js" />
+  <link rel="modulepreload" href="./src/core/crypto.js" />
+  <link rel="modulepreload" href="./src/core/api.js" />
+  <link rel="modulepreload" href="./src/core/events.js" />
+  <link rel="modulepreload" href="./src/core/schema.js" />
+  <link rel="modulepreload" href="./src/core/format.js" />
+  <link rel="modulepreload" href="./src/core/pdf.js" />
+  <link rel="modulepreload" href="./src/core/sync-queue.js" />
+  <link rel="modulepreload" href="./src/components/sidebar.js" />
+  <link rel="modulepreload" href="./src/components/topbar.js" />
+  <link rel="modulepreload" href="./src/components/modal.js" />
+  <link rel="modulepreload" href="./src/components/pay-logos.js" />
+  <link rel="modulepreload" href="./src/repos/cash.js" />
+  <link rel="modulepreload" href="./src/repos/products.js" />
+  <link rel="modulepreload" href="./src/repos/settings.js" />
+  <link rel="modulepreload" href="./src/repos/catalog.js" />
+  <link rel="modulepreload" href="./src/repos/kv.js" />
+  <link rel="modulepreload" href="./src/repos/sales.js" />
+  <link rel="modulepreload" href="./src/repos/senas.js" />
+  <link rel="modulepreload" href="./src/repos/employees.js" />
+  <link rel="modulepreload" href="./src/modules/senas-ui.js" />
+  <link rel="modulepreload" href="./src/modules/pos.js" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
@@ -19,8 +45,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
   <link href="./assets/css/custom.css" rel="stylesheet" />
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <!-- defer: no frenan la carga de la página; igual quedan listas antes de que arranque el sistema -->
+  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
 <body class="bg-background text-secondary min-h-screen">
 
@@ -128,7 +155,8 @@
         Auth.logout();
       }
     });
-    await mountTopbar(document.getElementById('topbar'));
+    // La barra superior hace consultas al servidor: se arma en paralelo, sin frenar la pantalla.
+    mountTopbar(document.getElementById('topbar')).catch((e) => console.error(e));
 
     setRouterContainer(document.getElementById('router-outlet'));
     // Al iniciar sesión se abre siempre en el POS (no en el Panel).
