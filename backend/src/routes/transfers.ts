@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { listTransfers, createTransfer, importTransferRecord, confirmTransfer, resolveTransfer } from '../services/transfers.js';
+import { listTransfers, createTransfer, importTransferRecord, confirmTransfer, resolveTransfer, deleteTransfer } from '../services/transfers.js';
 import { requireRole, assertBranchAccess } from '../auth/jwt.js';
 
 const schema = z.object({
@@ -41,6 +41,12 @@ export async function transfersRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const body = z.object({ reason: z.string().optional() }).parse(req.body ?? {});
     return resolveTransfer(id, 'cancelled', { userId: req.user.userId, reason: body.reason });
+  });
+
+  // Eliminar el registro (solo admin). Si estaba confirmada, el stock vuelve al origen.
+  app.delete('/transfers/:id', { preHandler: requireRole('admin') }, async (req) => {
+    const { id } = req.params as { id: string };
+    return deleteTransfer(id, req.user.userId);
   });
 
   // Importa un remito viejo SIN mover stock (migración de registros locales): solo admin.

@@ -164,3 +164,31 @@ export async function importTransferRecord(input: {
     },
   });
 }
+
+// Elimina el registro de una transferencia (ej. pruebas). Si estaba CONFIRMADA, primero deshace
+// el movimiento de stock (vuelve al origen) para que el stock y el historial queden como si no
+// hubiera existido. Una pendiente se cancela antes de poder eliminarla.
+export async function deleteTransfer(id: string, userId?: string) {
+  const t = await prisma.transfer.findUnique({ where: { id } });
+  if (!t) throw new ValidationError('Transferencia no encontrada');
+  if (t.status === 'pending') throw new ValidationError('Primero cancelá o rechazá la transferencia pendiente');
+  const items = ((t.items as any[]) || []).filter((i) => i?.variantId && Number(i.qty) > 0);
+  // Productos de señas que siguen vigentes: no se toca (desarmaría la seña).
+  const senaIds = items.map((i) => i.senaItemId).filter(Boolean) as string[];
+  if (senaIds.length) {
+    const live = await prisma.senaItem.count({ where: { id: { in: senaIds }, status: { in: ['reserved', 'in_transfer'] } } });
+    if (live) throw new ValidationError('La transferencia tiene productos de una seña vigente: cancelá la seña primero');
+  }
+  await prisma.$transaction(async (tx) => {
+    if (t.status === 'confirmed') {
+      for (const it of items) {
+        const qty = Math.trunc(Number(it.qty));
+        await adjustStock(it.variantId, t.toBranch, -qty, { userId, reason: `Eliminación transfer #${t.number}`, skipTnSync: true, noNegative: true, tx });
+        await adjustStock(it.variantId, t.fromBranch, qty, { userId, reason: `Eliminación transfer #${t.number}`, skipTnSync: true, tx });
+      }
+    }
+    await tx.transfer.delete({ where: { id } });
+  });
+  if (t.status === 'confirmed') for (const it of items) await enqueueSync('push_stock', { variantId: it.variantId });
+  return { ok: true, number: t.number, reverted: t.status === 'confirmed' };
+}
