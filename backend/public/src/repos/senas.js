@@ -15,3 +15,6 @@ export function create(body) { return api('/api/senas', { method: 'POST', body }
 export function cancel(id, refund = null) {
   return api(`/api/senas/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { refund } });
 }
+
+// Elimina el registro de una seña CANCELADA (solo administrador).
+export function remove(id) { return api(`/api/senas/${encodeURIComponent(id)}`, { method: 'DELETE' }); }

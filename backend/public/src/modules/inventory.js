@@ -2620,6 +2620,7 @@ export async function renderTransfers(container) {
                 }
               }
               acciones.push(`<button data-print="${t.id}" title="Remito" class="p-1.5 hover:bg-[#fff1e6] rounded-full"><span class="material-symbols-outlined text-base">print</span></button>`);
+              if (isAdmin()) acciones.push(`<button data-trdel="${t.id}" title="Eliminar la transferencia" class="p-1.5 hover:bg-red-50 rounded-full"><span class="material-symbols-outlined text-base text-red-600">delete</span></button>`);
               return `
               <tr>
                 <td class="font-mono font-bold text-[#d82f1e]">${t.remito_number}</td>
@@ -2671,6 +2672,26 @@ export async function renderTransfers(container) {
   // navegador no lo bloquea como ventana emergente por demorar).
   const prodIds = [...new Set(transfers.flatMap(t => (t.items || []).map(it => (vMap[it.variantId] || pMap[it.product_id] || {}).id)).filter(id => id && !(id in _remitoThumbs)))];
   if (prodIds.length) api('/api/products/thumbs', { method: 'POST', body: { ids: prodIds.slice(0, 300) } }).then(r => Object.assign(_remitoThumbs, r || {})).catch(() => {});
+  // Eliminar (admin). Si estaba confirmada, el stock vuelve al origen. Una pendiente se
+  // cancela primero.
+  container.querySelectorAll('[data-trdel]').forEach(b => b.addEventListener('click', async () => {
+    const t = transfers.find(x => x.id === b.dataset.trdel);
+    if (!t) return;
+    const from = brMap[t.from_branch] || 'el origen', to = brMap[t.to_branch] || 'el destino';
+    const msg = t.status === 'confirmed'
+      ? `Se borra el remito ${t.remito_number} y el stock vuelve: las unidades salen de ${to} y vuelven a ${from}. No se puede deshacer.`
+      : t.status === 'pending'
+        ? `La transferencia está pendiente: se cancela (no se mueve stock) y se borra el remito ${t.remito_number}. No se puede deshacer.`
+        : `Se borra el remito ${t.remito_number}. No movió stock. No se puede deshacer.`;
+    const ok = await confirmModal({ title: 'Eliminar transferencia', message: msg, danger: true, confirmLabel: 'Eliminar' });
+    if (!ok) return;
+    try {
+      if (t.status === 'pending') await api(`/api/transfers/${encodeURIComponent(t.id)}/cancel`, { method: 'POST', body: { reason: 'Eliminada' } });
+      const r = await api(`/api/transfers/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
+      toast(`Transferencia ${t.remito_number} eliminada${r?.reverted ? ' · el stock volvió a ' + from : ''}`, 'success');
+    } catch (e) { toast('No se pudo eliminar: ' + (e?.message || ''), 'error'); }
+    renderTransfers(container);
+  }));
   container.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', () => {
     const t = transfers.find(x => x.id === b.dataset.print);
     printTransfer(t, brMap, pMap, vMap);

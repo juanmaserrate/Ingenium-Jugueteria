@@ -12,6 +12,8 @@ import * as Senas from '../repos/senas.js';
 import { api } from '../core/api.js';
 import { money, fmtDateTime } from '../core/format.js';
 import { toast } from '../core/notifications.js';
+import { isAdmin } from '../core/auth.js';
+import { confirmModal } from '../components/modal.js';
 import { openNewSenaModal, openRefundModal, printSena } from './senas-ui.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -132,7 +134,9 @@ export async function mount(el) {
         <td><span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${st.cls}">${st.label}</span>${detail}</td>
         <td class="text-right whitespace-nowrap">
           <button data-print="${esc(s.id)}" title="Imprimir comprobante" class="p-1.5 hover:bg-[#fff1e6] rounded-full"><span class="material-symbols-outlined text-base text-[#7d6c5c]">print</span></button>
+          ${s.status === 'active' ? `<button data-pickup="${esc(s.id)}" title="Llevar la seña al POS para facturarla" class="ing-btn-primary !py-1 !px-2 text-xs ml-1">Levantar</button>` : ''}
           ${s.status === 'active' ? `<button data-refund="${esc(s.id)}" class="text-xs font-bold text-red-600 hover:underline ml-1">Devolver</button>` : ''}
+          ${isAdmin() && s.status !== 'redeemed' ? `<button data-del="${esc(s.id)}" title="Eliminar el registro de la seña" class="p-1.5 hover:bg-red-50 rounded-full ml-1"><span class="material-symbols-outlined text-base text-red-600">delete</span></button>` : ''}
         </td>
       </tr>`;
     }).join('');
@@ -141,6 +145,35 @@ export async function mount(el) {
       const s = state.rows.find((x) => x.id === b.dataset.print);
       if (s) printSena(s, branchName(s.branchId));
     }));
+    // Eliminar (admin): una activa primero se devuelve (libera los productos y devuelve la
+    // plata eligiendo el medio); después se borra el registro con sus movimientos de caja.
+    body.querySelectorAll('[data-pickup]').forEach((b) => b.addEventListener('click', () => {
+      try { sessionStorage.setItem('pos_pick_sena', b.dataset.pickup); } catch { /* sin storage */ }
+      location.hash = '#/pos';
+    }));
+
+    body.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+      const s = state.rows.find((x) => x.id === b.dataset.del);
+      if (!s) return;
+      if (s.status === 'active') {
+        // Eliminar = como si nunca hubiera existido: la plata "vuelve" por el MISMO medio con
+        // que se dejó (si fue efectivo, entra y sale de la misma caja) y se liberan los productos.
+        const ok = await confirmModal({
+          title: `Eliminar seña #${s.number}`,
+          message: `Se borra la seña de ${s.customer?.name || 'el cliente'} (${money(s.amount)}, ${s.methodName || 'sin medio'}): se liberan los productos apartados y se quita su movimiento de caja. No se puede deshacer. Si en realidad le devolvés la plata al cliente, usá "Devolver".`,
+          danger: true, confirmLabel: 'Eliminar',
+        });
+        if (!ok) return;
+        try { await Senas.cancel(s.id, { methodId: s.methodId || null, methodName: s.methodName || null, affectsCash: !!s.affectsCash, branchId: s.branchId }); }
+        catch (err) { toast('No se pudo eliminar: ' + (err.message || ''), 'error'); return; }
+      } else {
+        const ok = await confirmModal({ title: `Eliminar seña #${s.number}`, message: 'Se borra el registro de la seña y sus movimientos de caja (la entrada y la devolución, que se compensan). No se puede deshacer.', danger: true, confirmLabel: 'Eliminar' });
+        if (!ok) return;
+      }
+      try { await Senas.remove(s.id); toast(`Seña #${s.number} eliminada`, 'success'); load(); }
+      catch (err) { toast('No se pudo eliminar: ' + (err.message || ''), 'error'); load(); }
+    }));
+
     body.querySelectorAll('[data-refund]').forEach((b) => b.addEventListener('click', async () => {
       const s = state.rows.find((x) => x.id === b.dataset.refund);
       if (!s) return;

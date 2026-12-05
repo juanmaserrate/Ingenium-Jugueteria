@@ -50,6 +50,22 @@ export async function mount(el) {
   } else {
     newTab();
   }
+  let pickId = null;
+  try { pickId = sessionStorage.getItem('pos_pick_sena'); sessionStorage.removeItem('pos_pick_sena'); } catch { /* sin storage */ }
+  if (pickId) {
+    try {
+      const sena = ((await Senas.list('', 'active', '')) || []).find(s => s.id === pickId);
+      if (!sena) toast('Esa seña ya no está activa', 'warn');
+      else {
+        if (activeTab()?.sale?.items?.length) newTab();
+        const sale = activeTab().sale;
+        if (!state.customers.some(c => c.id === sena.customerId) && sena.customer) state.customers.push({ ...sena.customer });
+        sale.customer_id = sena.customerId;
+        applySenaToSale(sale, sena);
+        await persistDraft();
+      }
+    } catch (e) { toast('No se pudo cargar la seña: ' + (e.message || ''), 'error'); }
+  }
   render(el);
 
   // Reactividad: al tocar stock/producto actualizar datos
@@ -544,6 +560,7 @@ function renderSide(root, totals) {
           <span class="font-black text-[#241a0d]">TOTAL</span>
           <span class="font-black text-xl text-[#d82f1e]">${money(totals.total)}</span>
         </div>
+        ${senaSummaryHTML(sale, totals)}
       </div>
 
       <div>
@@ -564,6 +581,7 @@ function renderSide(root, totals) {
         <button id="pos-fill-cash" class="flex-1 ing-btn-secondary text-sm">Pagar con efectivo</button>
         <button id="pos-use-vale" class="flex-1 ing-btn-secondary text-sm flex items-center justify-center gap-1"><span class="material-symbols-outlined text-base">local_activity</span> Usar vale</button>
       </div>
+      <button id="pos-pick-sena" class="w-full ing-btn-secondary text-sm flex items-center justify-center gap-1 !border-indigo-300 !text-indigo-700" title="Buscar una seña y cargar sus productos para cobrar lo que falta"><span class="material-symbols-outlined text-base">shopping_bag</span> Levantar seña</button>
 
       <div class="space-y-2 pt-2 border-t border-[#fff1e6]">
         <button id="pos-confirm" class="w-full ing-btn-primary text-base py-3 flex items-center justify-center gap-2">
@@ -601,6 +619,7 @@ function renderSide(root, totals) {
     persistDraft(); renderCart(root);
   });
   side.querySelector('#pos-use-vale')?.addEventListener('click', () => applyVale(root, sale, totals));
+  side.querySelector('#pos-pick-sena')?.addEventListener('click', () => openPickSenaModal(root));
   side.querySelector('#pos-save-draft').addEventListener('click', async () => { await persistDraft(); toast('Borrador guardado', 'success'); });
   side.querySelector('#pos-clear').addEventListener('click', async () => {
     const ok = await confirmModal({ title: 'Vaciar', message: '¿Vaciar el carrito actual?', danger: true, confirmLabel: 'Vaciar' });
@@ -713,10 +732,16 @@ async function openCobroModal(root) {
         : `<span class="text-green-700 font-bold">Monto exacto ✓</span>`;
     return `
       <div class="space-y-4">
+        ${senaCovered(sale) > 0 ? `
+        <div class="bg-[#fff8f4] rounded-xl p-3 space-y-1 text-sm">
+          <div class="flex justify-between"><span class="text-[#7d6c5c]">Total de la venta</span><span class="font-bold">${money(totals.total)}</span></div>
+          ${senaPays(sale).map(p => `<div class="flex justify-between text-indigo-700"><span>Seña #${escapeHtml(p.sena_number)} (ya pagada)</span><span class="font-bold">− ${money(p.amount)}</span></div>`).join('')}
+          <div class="flex justify-between items-center border-t border-[#f5dfca] pt-1"><span class="font-black text-[#241a0d]">RESTA COBRAR</span><span class="font-black text-2xl text-[#d82f1e]">${money(Math.max(0, totals.total - senaCovered(sale)))}</span></div>
+        </div>` : `
         <div class="bg-[#fff8f4] rounded-xl p-3 flex justify-between items-center">
           <span class="font-black text-[#241a0d]">TOTAL A COBRAR</span>
           <span class="font-black text-2xl text-[#d82f1e]">${money(totals.total)}</span>
-        </div>
+        </div>`}
         <div>
           <div class="text-xs font-bold text-[#7d6c5c] uppercase mb-1">Pago rápido <span class="normal-case font-normal">— tocá uno o más medios</span></div>
           <div class="grid grid-cols-3 gap-2">
@@ -1423,24 +1448,8 @@ function wireCustomerBox(root, side, sale, totals) {
     const senaId = b.dataset.useSena;
     const sena = (state.senas[c?.id] || []).find(s => s.id === senaId);
     if (!sena) return;
-    // Productos señados: se cargan al carrito si no están (se venden ahora con la seña).
-    const added = addSenaItemsToCart(sale, sena);
-    if (added.added) toast(`Se cargaron ${added.added} producto(s) señado(s) al carrito`, 'success');
-    if (added.away) toast(`${added.away} producto(s) de la seña todavía están en la otra sucursal o en camino`, 'warn');
-    sale.payments = sale.payments || [];
-    sale.payments.push({ method_id: 'sena', amount: round2(sena.amount), sena_amount: round2(sena.amount), sena_method_id: sena.methodId || null, sena_id: sena.id, sena_number: sena.number });
-    // La seña cubre primero; si había un único otro medio cargado, se ajusta a lo que falta.
-    const tot = Sales.computeTotals(sale).total;
-    allocateSenaPayments(sale, tot);
-    const fixedPaid = round2(sale.payments.filter(p => p.method_id === 'sena' || p.method_id === 'credit_note').reduce((n, p) => n + (Number(p.amount) || 0), 0));
-    const others = sale.payments.filter(p => p.method_id !== 'sena' && p.method_id !== 'credit_note');
-    if (others.length === 1) {
-      const rest = round2(Math.max(0, tot - fixedPaid));
-      if (rest > 0) others[0].amount = rest;
-      else sale.payments = sale.payments.filter(p => p !== others[0]);
-    }
+    applySenaToSale(sale, sena);
     persistDraft(); renderCart(root); // renderCart -> renderSide refresca todo (pagos + box + totales)
-    toast(`Seña #${sena.number} aplicada (${money(sena.amount)})`, 'success');
   }));
   box.querySelector('#cust-clear')?.addEventListener('click', () => { sale.customer_id = null; persistDraft(); refresh(); });
   box.querySelector('#cust-buys')?.addEventListener('click', () => openCustomerPurchases(currentCustomer(sale)));
@@ -1766,6 +1775,109 @@ async function openPosSenaModal(root) {
         }
       });
       setTimeout(() => m.querySelector('#sn-amt').focus(), 50);
+    },
+  });
+}
+
+
+// ===== Levantar una seña =====
+// Pagos con seña de la venta y cuánto cubren.
+function senaPays(sale) { return (sale.payments || []).filter(p => p.method_id === 'sena'); }
+function senaCovered(sale) { return round2(senaPays(sale).reduce((n, p) => n + (Number(p.amount) || 0), 0)); }
+
+// Resumen en el panel: lo que se dejó de seña y lo que resta cobrar.
+function senaSummaryHTML(sale, totals) {
+  const pays = senaPays(sale);
+  if (!pays.length) return '';
+  allocateSenaPayments(sale, totals.total);
+  const covered = senaCovered(sale);
+  return `
+    ${pays.map(p => `<div class="flex justify-between text-indigo-700"><span>Seña #${escapeHtml(p.sena_number)} (ya pagada)</span><span class="font-bold">− ${money(p.amount)}</span></div>`).join('')}
+    <div class="flex justify-between items-center border-t border-[#fff1e6] pt-1 mt-1">
+      <span class="font-black text-[#241a0d]">RESTA COBRAR</span>
+      <span class="font-black text-xl text-[#d82f1e]">${money(Math.max(0, totals.total - covered))}</span>
+    </div>`;
+}
+
+// Aplica una seña a la venta: carga sus productos (si no están) y la agrega como pago ya
+// cobrado. El resto de los medios se ajusta a lo que falta.
+function applySenaToSale(sale, sena) {
+  sale.payments = sale.payments || [];
+  if (sale.payments.some(p => p.method_id === 'sena' && p.sena_id === sena.id)) { toast(`La seña #${sena.number} ya está aplicada`, 'info'); return; }
+  const added = addSenaItemsToCart(sale, sena);
+  if (added.away) toast(`${added.away} producto(s) de la seña todavía están en la otra sucursal o en camino`, 'warn');
+  sale.payments.push({ method_id: 'sena', amount: round2(sena.amount), sena_amount: round2(sena.amount), sena_method_id: sena.methodId || null, sena_id: sena.id, sena_number: sena.number });
+  const tot = Sales.computeTotals(sale).total;
+  allocateSenaPayments(sale, tot);
+  const fixedPaid = round2(sale.payments.filter(p => p.method_id === 'sena' || p.method_id === 'credit_note').reduce((n, p) => n + (Number(p.amount) || 0), 0));
+  const others = sale.payments.filter(p => p.method_id !== 'sena' && p.method_id !== 'credit_note');
+  const rest = round2(Math.max(0, tot - fixedPaid));
+  if (others.length === 1) {
+    if (rest > 0) others[0].amount = rest;
+    else sale.payments = sale.payments.filter(p => p !== others[0]);
+  }
+  toast(`Seña #${sena.number}: dejó ${money(sena.amount)}${added.added ? ` · ${added.added} producto(s) cargado(s)` : ''} · resta cobrar ${money(rest)}`, 'success');
+}
+
+// Buscar una seña activa (por cliente, documento o número) y levantarla en esta venta.
+async function openPickSenaModal(root) {
+  const t = activeTab();
+  const sale = t.sale;
+  const br = activeBranchId();
+  let list = [];
+  try { list = (await Senas.list('', 'active', '')) || []; } catch (e) { toast('No se pudieron traer las señas: ' + (e.message || ''), 'error'); return; }
+  if (!list.length) { toast('No hay señas activas', 'info'); return; }
+  const branches = await posBranches();
+  const bName = (id) => (branches.find(b => b.id === id)?.name) || id || '';
+  const itemsTxt = (s) => (s.items && s.items.length)
+    ? s.items.filter(i => i.status === 'reserved' || i.status === 'in_transfer').map(i => `${i.qty} × ${escapeHtml(i.name || '')}${i.status === 'in_transfer' ? ' <span class="text-amber-700">(en camino)</span>' : i.branchId !== br ? ` <span class="text-amber-700">(en ${escapeHtml(bName(i.branchId))})</span>` : ''}`).join('<br/>')
+    : escapeHtml(s.note || 'Sin productos cargados');
+  const rows = (q) => {
+    const qq = q.trim().toLowerCase();
+    const f = list.filter(s => !qq || `${s.number} ${s.customer?.name || ''} ${s.customer?.documentNumber || ''} ${s.note || ''}`.toLowerCase().includes(qq))
+      .sort((a, b) => (a.branchId === br ? 0 : 1) - (b.branchId === br ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)));
+    if (!f.length) return '<tr><td colspan="5" class="text-center py-6 text-[#7d6c5c]">Sin señas que coincidan</td></tr>';
+    return f.map(s => `<tr>
+      <td class="font-mono font-bold">#${s.number}</td>
+      <td><div class="font-bold text-sm">${escapeHtml(s.customer?.name || '—')}</div><div class="text-[11px] text-[#7d6c5c]">${s.customer?.documentNumber ? 'Doc ' + escapeHtml(s.customer.documentNumber) : ''} · ${escapeHtml(bName(s.branchId))}</div></td>
+      <td class="text-xs">${itemsTxt(s)}</td>
+      <td class="text-right font-black text-indigo-700 whitespace-nowrap">${money(s.amount)}</td>
+      <td class="text-right"><button data-pick="${s.id}" class="ing-btn-primary !py-1 !px-3 text-xs">Levantar</button></td>
+    </tr>`).join('');
+  };
+  return openModal({
+    title: 'Levantar seña',
+    size: 'lg',
+    bodyHTML: `
+      <input id="ps-q" class="ing-input w-full mb-3" placeholder="Buscar por cliente, documento o N° de seña…" />
+      <div class="ing-card overflow-auto max-h-[55vh]">
+        <table class="ing-table w-full text-sm">
+          <thead><tr><th>#</th><th>Cliente</th><th>Productos señados</th><th class="text-right">Dejó</th><th></th></tr></thead>
+          <tbody id="ps-body">${rows('')}</tbody>
+        </table>
+      </div>
+      <div class="text-[11px] text-[#7d6c5c] mt-2">Al levantarla se cargan sus productos y la seña queda como pago: solo se cobra lo que resta.</div>`,
+    footerHTML: `<button class="ing-btn-secondary" data-act="cancel">Cerrar</button>`,
+    onOpen: (m, close) => {
+      const wire = () => m.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', async () => {
+        const sena = list.find(s => s.id === b.dataset.pick);
+        if (!sena) return;
+        if (sale.customer_id && sale.customer_id !== sena.customerId) {
+          const ok = await confirmModal({ title: 'Otro cliente', message: `La venta tiene cargado otro cliente. ¿Cambiarlo por ${escapeHtml(sena.customer?.name || 'el de la seña')}?`, confirmLabel: 'Cambiar' });
+          if (!ok) return;
+          sale.payments = (sale.payments || []).filter(p => p.method_id !== 'sena');
+        }
+        if (!state.customers.some(c => c.id === sena.customerId) && sena.customer) state.customers.push({ ...sena.customer });
+        sale.customer_id = sena.customerId;
+        applySenaToSale(sale, sena);
+        await persistDraft();
+        close(sena);
+        renderCart(root);
+      }));
+      m.querySelector('#ps-q').addEventListener('input', (ev) => { m.querySelector('#ps-body').innerHTML = rows(ev.target.value); wire(); });
+      wire();
+      m.querySelector('[data-act="cancel"]').addEventListener('click', () => close(null));
+      setTimeout(() => m.querySelector('#ps-q').focus(), 50);
     },
   });
 }
