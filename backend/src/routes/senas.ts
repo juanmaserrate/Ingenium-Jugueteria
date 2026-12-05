@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { listSenas, createSena, getSenaByNumber, cancelSena } from '../services/senas.js';
+import { listSenas, createSena, getSenaByNumber, cancelSena, deleteCancelledSena } from '../services/senas.js';
+import { requireRole } from '../auth/jwt.js';
 
 const createSchema = z.object({
   customerId: z.string(),
@@ -29,6 +30,12 @@ export async function senasRoutes(app: FastifyInstance) {
   app.post('/senas', async (req) => {
     const body = createSchema.parse(req.body);
     return createSena({ ...body, userId: req.user.userId });
+  });
+
+  // Eliminar el registro de una seña cancelada (solo administrador).
+  app.delete('/senas/:id', { preHandler: requireRole('admin') }, async (req) => {
+    const { id } = req.params as { id: string };
+    return deleteCancelledSena(id, req.user.userId);
   });
 
   app.post('/senas/:id/cancel', async (req, reply) => {

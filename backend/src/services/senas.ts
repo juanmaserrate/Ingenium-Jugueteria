@@ -364,3 +364,23 @@ export async function moveSenaItemOnTransfer(senaItemId: string, fromBranch: str
   await addSenado(tx, it.variantId, toBranch, it.qty);
   await tx.senaItem.update({ where: { id: it.id }, data: { status: 'reserved', branchId: toBranch } });
 }
+
+// Elimina el REGISTRO de una seña ya cancelada (ej. pruebas): la seña, sus productos y sus
+// movimientos de caja (entrada al señar + devolución al cancelar, que se compensan). Solo
+// canceladas: una activa primero se cancela (libera lo apartado y devuelve la plata).
+export async function deleteCancelledSena(senaId: string, userId?: string) {
+  const sena = await prisma.sena.findUnique({ where: { id: senaId } });
+  if (!sena) throw new ValidationError('Seña no encontrada');
+  if (sena.status !== 'cancelled') throw new ValidationError('Solo se puede eliminar una seña cancelada');
+  const cashIn = await prisma.cashMovement.aggregate({ _sum: { amountIn: true, amountOut: true }, where: { refId: senaId, type: { in: ['sena', 'sena_refund'] } } });
+  const net = (cashIn._sum.amountIn ?? 0) - (cashIn._sum.amountOut ?? 0);
+  // Si la entrada y la devolución no se compensan, borrar los movimientos cambiaría la caja.
+  if (Math.abs(net) > 0.009) throw new ValidationError(`Los movimientos de caja de la seña no se compensan (neto ${net}); no se elimina`);
+  await prisma.$transaction(async (tx) => {
+    await tx.cashMovement.deleteMany({ where: { refId: senaId, type: { in: ['sena', 'sena_refund'] } } });
+    await tx.senaItem.deleteMany({ where: { senaId } });
+    await tx.sena.delete({ where: { id: senaId } });
+  });
+  await logAudit({ userId, action: AUDIT_ACTIONS.DELETE, entity: 'sena', entityId: senaId, before: sena as any, description: `Seña #${sena.number} eliminada (estaba cancelada)` });
+  return { ok: true, number: sena.number };
+}
