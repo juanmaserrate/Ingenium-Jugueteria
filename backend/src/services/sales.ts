@@ -35,6 +35,12 @@ function isCashMethod(methodId: string) {
 
 // Redondeo monetario a 2 decimales con corrección de Number.EPSILON
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+// Plata en formato argentino para textos ($10.000 / $1.234,50).
+// Se arma a mano para no depender del idioma instalado en el servidor.
+const fmtMoney = (n: number) => {
+  const [int, dec] = round2(Math.abs(n)).toFixed(2).split('.');
+  return (n < 0 ? '-$' : '$') + int.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (dec === '00' ? '' : ',' + dec);
+};
 
 
 export type SaleItemInput = {
@@ -219,6 +225,8 @@ export async function confirmSale(input: SaleInput, opts: { userId?: string; all
       });
     }
 
+    // Señas usadas en esta venta, para que el renglón de la caja muestre la venta completa.
+    const senasUsed: Array<{ number: number; amount: number }> = [];
     for (let pi = 0; pi < input.payments.length; pi++) {
       const p = input.payments[pi];
       await tx.salePayment.create({
@@ -232,7 +240,10 @@ export async function confirmSale(input: SaleInput, opts: { userId?: string; all
         },
       });
       // Pago con seña → marcarla como usada, validando cliente y monto.
-      if (p.senaId) await redeemSena(p.senaId, saleId, { amount: p.amount, customerId: input.customerId ?? null, refund: p.senaRefund ?? null, branchId: input.branchId, userId: opts.userId ?? null, tx });
+      if (p.senaId) {
+        const used = await redeemSena(p.senaId, saleId, { amount: p.amount, customerId: input.customerId ?? null, refund: p.senaRefund ?? null, branchId: input.branchId, userId: opts.userId ?? null, tx });
+        if (p.amount > 0) senasUsed.push({ number: used.number, amount: p.amount });
+      }
       // Pago con vale (nota de crédito) → canjearlo (una sola vez, valida vencimiento/monto).
       if (p.creditNoteId) await redeemCreditNote(p.creditNoteId, saleId, { amount: p.amount, customerId: input.customerId ?? null, tx });
     }
@@ -256,7 +267,11 @@ export async function confirmSale(input: SaleInput, opts: { userId?: string; all
           type: 'sale',
           amountIn: cashIn,
           amountOut: 0,
-          description: `Venta #${number}`,
+          // Con seña, a la caja entra solo la diferencia: se aclara el total de la venta y
+          // la seña (que ya entró el día que se dejó) para que no parezca una venta menor.
+          description: senasUsed.length
+            ? `Venta #${number} · total ${fmtMoney(total)} · ${senasUsed.map((x) => `seña #${x.number} ${fmtMoney(x.amount)}`).join(' + ')} ya cobrada${senasUsed.length > 1 ? 's' : ''}`
+            : `Venta #${number}`,
           refId: saleId,
           userId: input.sellerId ?? null,
         },
