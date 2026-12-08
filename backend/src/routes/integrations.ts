@@ -8,6 +8,7 @@ import {
   saveIntegration,
   disconnect,
   registerWebhooks,
+  listTnWebhooks,
 } from '../tiendanube/oauth.js';
 import { randomId } from '../utils/crypto.js';
 import { ValidationError } from '../utils/errors.js';
@@ -109,6 +110,15 @@ export async function integrationsRoutes(app: FastifyInstance) {
       lastSyncAt: integration?.lastSyncAt ?? null,
       stockMode: integration?.stockMode ?? 'sum',
     };
+  });
+
+  // Avisos de Tienda Nube: ver a qué dirección llegan y reapuntarlos a la dirección pública actual.
+  app.get('/integrations/tiendanube/webhooks', { preHandler: [app.authenticate, requireRole('admin')] }, async () => ({
+    publicBaseUrl: env.PUBLIC_BASE_URL, webhooks: await listTnWebhooks(),
+  }));
+  app.post('/integrations/tiendanube/webhooks/sync', { preHandler: [app.authenticate, requireRole('admin')] }, async () => {
+    const result = await registerWebhooks(env.PUBLIC_BASE_URL);
+    return { result, webhooks: await listTnWebhooks() };
   });
 
   // --- OAuth flow ---

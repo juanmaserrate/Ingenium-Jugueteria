@@ -85,14 +85,34 @@ export async function disconnect(userId?: string) {
 export async function registerWebhooks(baseUrl: string) {
   const { requireTnClient } = await import('./client.js');
   const tn = await requireTnClient();
-  const url = `${baseUrl}/webhooks/tiendanube`;
+  const url = `${baseUrl.replace(/\/+$/, '')}/webhooks/tiendanube`;
   const events = ['order/paid', 'order/updated', 'order/cancelled', 'product/created', 'product/updated', 'product/deleted', 'customer/created'];
   const existing = await tn.listWebhooks().catch(() => []);
+  const out = { url, created: [] as string[], moved: [] as string[], ok: [] as string[], failed: [] as string[] };
   for (const ev of events) {
-    const already = Array.isArray(existing) && existing.find((w: any) => w.event === ev);
-    if (already) continue;
-    await tn.createWebhook(ev, url).catch((e) => {
-      console.error(`Failed to register webhook ${ev}`, e?.response?.data ?? e?.message);
+    const already = Array.isArray(existing) ? existing.find((w: any) => w.event === ev) : null;
+    if (!already) {
+      await tn.createWebhook(ev, url).then(() => out.created.push(ev)).catch((e) => {
+        out.failed.push(ev);
+        console.error(`Failed to register webhook ${ev}`, e?.response?.data ?? e?.message);
+      });
+      continue;
+    }
+    // Ya existe: si apunta a otra dirección (cambió la dirección pública del sistema), se
+    // reapunta a la actual. Antes se salteaba y los avisos seguían yendo a la dirección vieja.
+    if (String(already.url || '') === url) { out.ok.push(ev); continue; }
+    await tn.updateWebhook(already.id, ev, url).then(() => out.moved.push(ev)).catch((e) => {
+      out.failed.push(ev);
+      console.error(`Failed to move webhook ${ev}`, e?.response?.data ?? e?.message);
     });
   }
+  return out;
+}
+
+// Lista los avisos (webhooks) registrados en Tienda Nube: evento y a qué dirección llegan.
+export async function listTnWebhooks() {
+  const { requireTnClient } = await import('./client.js');
+  const tn = await requireTnClient();
+  const list = await tn.listWebhooks();
+  return (Array.isArray(list) ? list : []).map((w: any) => ({ id: w.id, event: w.event, url: w.url }));
 }

@@ -125,6 +125,9 @@ export class TnClient {
   createWebhook(event: string, url: string) {
     return this.http.post('/webhooks', { event, url }).then((r) => r.data);
   }
+  updateWebhook(id: string | number, event: string, url: string) {
+    return this.http.put(`/webhooks/${id}`, { event, url }).then((r) => r.data);
+  }
   deleteWebhook(id: string | number) {
     return this.http.delete(`/webhooks/${id}`).then((r) => r.data);
   }
