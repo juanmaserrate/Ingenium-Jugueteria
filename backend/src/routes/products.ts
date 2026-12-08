@@ -79,6 +79,12 @@ export async function productsRoutes(app: FastifyInstance) {
     const { startThumbBackfill } = await import('../services/thumbs.js');
     return startThumbBackfill();
   });
+  // Fotos por producto segun Tienda Nube, de a una pagina (para listar los que no tienen foto).
+  app.get('/products/tn-photos', { preHandler: requireRole('admin') }, async (req) => {
+    const q = z.object({ page: z.coerce.number().int().min(1).max(500).default(1) }).parse(req.query ?? {});
+    const { tnPhotoPage } = await import('../services/thumbs.js');
+    return tnPhotoPage(q.page);
+  });
   app.get('/products/thumbs/backfill', { preHandler: requireRole('admin') }, async () => {
     const { thumbBackfillStatus } = await import('../services/thumbs.js');
     return thumbBackfillStatus();

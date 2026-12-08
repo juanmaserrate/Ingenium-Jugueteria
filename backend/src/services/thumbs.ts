@@ -129,3 +129,37 @@ async function runBackfill(j: Job) {
   j.status = 'done'; j.finishedAt = new Date().toISOString();
   await save(j);
 }
+
+// --- Listado de fotos por producto, directo de Tienda Nube (para "productos sin foto") ---
+// Devuelve UNA página de productos de Tienda Nube con cuántas fotos tiene cada uno y su
+// dirección en la tienda, cruzada con el producto del sistema. Solo lectura. El que la usa
+// pide las páginas de a una hasta que `done` sea true.
+export async function tnPhotoPage(page: number) {
+  const tn = await getTnClient();
+  if (!tn) throw new Error('Tienda Nube no está conectada');
+  let list: any[] = [];
+  try { list = await tn.listProducts({ page, per_page: 200, fields: 'id,name,images,canonical_url,published' }); }
+  catch (err: any) {
+    // TN devuelve 404 cuando se pasa de la última página.
+    if (Number(err?.response?.status) === 404) return { page, done: true, rows: [] };
+    throw err;
+  }
+  if (!Array.isArray(list) || !list.length) return { page, done: true, rows: [] };
+  const tnIds = list.map((tp) => String(tp?.id));
+  const maps = await prisma.productTnMapping.findMany({
+    where: { tnProductId: { in: tnIds } },
+    select: { tnProductId: true, product: { select: { id: true, code: true, name: true, active: true, _count: { select: { images: true } } } } },
+  });
+  const byTn = new Map(maps.map((m) => [String(m.tnProductId), m.product]));
+  const text = (v: any) => (v && typeof v === 'object' ? String(v.es ?? Object.values(v)[0] ?? '') : String(v ?? ''));
+  const rows = list.map((tp) => {
+    const p = byTn.get(String(tp?.id)) ?? null;
+    return {
+      tnProductId: String(tp?.id), tnName: text(tp?.name), url: tp?.canonical_url ? String(tp.canonical_url) : null,
+      images: Array.isArray(tp?.images) ? tp.images.length : 0, published: tp?.published !== false,
+      productId: p?.id ?? null, code: p?.code ?? null, name: p?.name ?? null, active: p?.active ?? null,
+      localImages: p?._count?.images ?? 0,
+    };
+  });
+  return { page, done: list.length < 200, rows };
+}
