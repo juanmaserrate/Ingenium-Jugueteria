@@ -19,6 +19,7 @@
         "backgroundColor": "#E3CEBA"
       },
       "permissions": [
+        "POST_NOTIFICATIONS",
         "POST_NOTIFICATIONS"
       ],
       "runtimeVersion": {
@@ -29,7 +30,7 @@
       "expo-notifications"
     ],
     "extra": {
-      "apiBase": "https://ingenium-jugueteria-production-0632.up.railway.app",
+      "apiBase": "https://ingeniumjugueteria.com",
       "eas": {
         "projectId": "433c4af1-d22d-47b9-b02c-da859908ff69"
       }
@@ -38,6 +39,9 @@
     "updates": {
       "url": "https://u.expo.dev/433c4af1-d22d-47b9-b02c-da859908ff69"
     },
-    "ios": {}
+    "ios": {},
+    "runtimeVersion": {
+      "policy": "appVersion"
+    }
   }
 }

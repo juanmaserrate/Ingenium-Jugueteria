@@ -1,9 +1,9 @@
 import Constants from 'expo-constants';
 
-// URL del backend de Ingenium (producción Railway). Se puede sobrescribir en app.json → extra.apiBase.
+// URL del backend de Ingenium (dominio propio; la dirección vieja de Railway sigue viva como respaldo). Se puede sobrescribir en app.json → extra.apiBase.
 export const API_BASE =
   Constants.expoConfig?.extra?.apiBase ||
-  'https://ingenium-jugueteria-production-0632.up.railway.app';
+  'https://ingeniumjugueteria.com';
 
 // Colores (paleta Ingenium).
 export const COLORS = {
