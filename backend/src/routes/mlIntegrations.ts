@@ -23,7 +23,7 @@ import { profitSample } from '../mercadolibre/profit.js';
 import { startAudit, auditStatus, auditRows, unlinkFinalized } from '../mercadolibre/audit.js';
 import { startRepair, repairStatus, repairStop } from '../mercadolibre/repair.js';
 import { resolveOrderItem } from '../mercadolibre/orderItems.js';
-import { startCatalogScan, startCatalogOptin, startCatalogMatch, startCatalogMove, catalogStatus, catalogRows, catalogStop } from '../mercadolibre/catalog.js';
+import { startCatalogScan, startCatalogOptin, startCatalogMatch, startCatalogMove, catalogStatus, catalogRows, catalogStop, gtinPhotos } from '../mercadolibre/catalog.js';
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -512,6 +512,11 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
     // Catálogo de Mercado Libre: relevar cuáles ya compiten / se pueden sumar, y sumarlas.
     r.post('/ml-catalog/scan', adminOnly, async () => startCatalogScan());
     r.get('/ml-catalog', adminOnly, async (req) => catalogStatus(false, (req.query as any).results === 'all'));
+    // Fotos de la ficha de catalogo por codigo de barras (solo lectura, hasta 25 por pedido).
+    r.post('/ml-catalog/gtin-photos', adminOnly, async (req) => {
+      const b = z.object({ gtins: z.array(z.string().max(20)).min(1).max(25) }).parse(req.body ?? {});
+      return gtinPhotos(b.gtins);
+    });
     // Pasar publicaciones al rubro de su ficha de catálogo (publicación → ficha, elegidas a mano).
     r.post('/ml-catalog/move', adminOnly, async (req) => {
       const b = z.object({ pairs: z.record(z.string().regex(/^ML[A-Z]\d+$/), z.string().regex(/^ML[A-Z]\d+$/)), dryRun: z.boolean().optional(), limit: z.number().int().positive().max(5000).nullable().optional() }).parse(req.body ?? {});

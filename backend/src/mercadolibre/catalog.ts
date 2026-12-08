@@ -510,3 +510,34 @@ async function runAttrs(j: CatalogJob, targets: CatalogRow[], dryRun: boolean) {
   j.finishedAt = new Date().toISOString();
   await save(j);
 }
+
+// --- Fotos de la ficha de catálogo por código de barras (solo lectura) ---
+// Para cada código de barras busca la ficha de catálogo de Mercado Libre y devuelve cuántas
+// fotos tiene y sus direcciones. No toca ninguna publicación ni producto.
+export async function gtinPhotos(gtins: string[]) {
+  const ml = await requireMlClient();
+  const out: Array<{ gtin: string; found: boolean; productId?: string; name?: string; candidates?: number; pictures?: string[]; note?: string }> = [];
+  for (const raw of gtins) {
+    const gtin = String(raw ?? '').trim();
+    if (!isValidGtin(gtin)) { out.push({ gtin, found: false, note: 'no es un código de barras válido' }); continue; }
+    try {
+      const res: any = await ml.productSearch({ status: 'active', site_id: 'MLA', product_identifier: gtin });
+      const results: any[] = Array.isArray(res?.results) ? res.results : [];
+      if (!results.length) { out.push({ gtin, found: false, candidates: 0 }); continue; }
+      const first = results[0];
+      let pics: any[] = Array.isArray(first?.pictures) ? first.pictures : [];
+      if (!pics.length && first?.id) {
+        const full: any = await ml.catalogProduct(String(first.id)).catch(() => null);
+        pics = Array.isArray(full?.pictures) ? full.pictures : [];
+      }
+      out.push({
+        gtin, found: true, productId: String(first?.id ?? ''), name: String(first?.name ?? '').slice(0, 140), candidates: results.length,
+        pictures: pics.map((p: any) => String(p?.url ?? p?.secure_url ?? '')).filter(Boolean).slice(0, 8),
+      });
+    } catch (err: any) {
+      out.push({ gtin, found: false, note: `no se pudo consultar: ${mlErrorText(err).slice(0, 100)}` });
+    }
+    await sleep(150);
+  }
+  return out;
+}
