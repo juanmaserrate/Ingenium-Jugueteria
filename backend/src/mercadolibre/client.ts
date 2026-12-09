@@ -178,6 +178,10 @@ export class MlClient {
     return this.req({ method: 'get', url: `/flex/sites/${site}/users/${userId}/services/${serviceId}/configurations/coverage/zones/v1` });
   }
 
+  // Flex por publicación: ¿lo ofrece? / activarlo (lo decide el vendedor, publicación por publicación).
+  flexItem(site: string, itemId: string) { return this.req({ method: 'get', url: `/flex/sites/${site}/items/${itemId}/v2` }); }
+  flexItemOn(site: string, itemId: string) { return this.req({ method: 'post', url: `/flex/sites/${site}/items/${itemId}/v2` }); }
+
   // --- Notificaciones perdidas ---
   getMyFeeds(params: Record<string, any> = {}) { return this.req({ method: 'get', url: '/myfeeds', params }); }
 }

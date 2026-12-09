@@ -725,6 +725,19 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return { subscribed: services.length > 0, services };
     });
 
+    // Flex por publicación: consultar si lo ofrece o activarlo (de a 40). Lo pide el vendedor.
+    r.post('/ml-mass/flex-items', adminOnly, async (req) => {
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(40), action: z.enum(['status', 'on']) }).parse(req.body ?? {});
+      const { flexItems } = await import('../mercadolibre/installments.js');
+      return flexItems(b.itemIds, b.action);
+    });
+    // Cuotas: cuánto cobra ML hoy y cuánto cobraría con cada opción de cuotas (SOLO LECTURA).
+    r.post('/ml-mass/installments-quote', adminOnly, async (req) => {
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(25) }).parse(req.body ?? {});
+      const { installmentsQuote } = await import('../mercadolibre/installments.js');
+      return installmentsQuote(b.itemIds);
+    });
+
     // --- Preguntas de compradores: se leen en vivo de ML y se responden desde el sistema ---
     const mlError = (err: any) => {
       const d = err?.response?.data;
