@@ -13,6 +13,7 @@ import { toast } from '../core/notifications.js';
 import { on, EV } from '../core/events.js';
 import { openModal, confirmModal } from '../components/modal.js';
 import { multiFilterHtml, mountMultiFilter } from '../components/multifilter.js';
+import { fetchGoalSummary, goalCardHtml, mountGoalsTab, hasUnsavedGoals } from './ventas-objetivos.js';
 
 const AR = '-03:00';
 
@@ -32,6 +33,9 @@ const state = {
   vName: {},
   brMap: {},
   methodsCfg: [],
+  tab: 'historial',   // historial | objetivos (Objetivos festivos, solo admin)
+  stale: false,       // entró una venta mientras se miraban los objetivos
+  goal: null,         // objetivo del período que se está mirando (una sola sucursal)
 };
 
 export async function mount(el) {
@@ -45,9 +49,17 @@ export async function mount(el) {
     state.branches = mine ? [mine] : [];
     state._branchInit = true;
   }
+  // El panel puede mandar directo a la pestaña de objetivos.
+  try {
+    if (sessionStorage.getItem('ventas_tab') === 'objetivos') { sessionStorage.removeItem('ventas_tab'); state.tab = 'objetivos'; }
+  } catch { /* noop */ }
+  if (!isAdmin()) state.tab = 'historial';
   await load(el);
-  const off = on(EV.SALE_CONFIRMED, () => load(el).catch(() => {}));
-  const off2 = on(EV.RETURN_CONFIRMED, () => load(el).catch(() => {}));
+  // Con la pestaña de objetivos abierta no se recarga sola (se perdería lo que se está
+  // cargando): se actualiza al volver al historial.
+  const refresh = () => { if (state.tab === 'objetivos') { state.stale = true; return; } load(el).catch(() => {}); };
+  const off = on(EV.SALE_CONFIRMED, refresh);
+  const off2 = on(EV.RETURN_CONFIRMED, refresh);
   return () => { try { off && off(); off2 && off2(); } catch { /* noop */ } };
 }
 
@@ -68,6 +80,34 @@ function rangeISO() {
     return { from: null, to: null };
   }
   return { from: fromD.toISOString(), to: toD.toISOString() };
+}
+
+// Primer y último día (AAAA-MM-DD) del período que se está mirando, para buscar su objetivo.
+function rangeDays() {
+  if (state.period === 'day') return { from: state.date, to: state.date, label: 'Objetivo del día' };
+  if (state.period === 'month') {
+    const m = state.date.slice(0, 7); const [y, mm] = m.split('-').map(Number);
+    return { from: `${m}-01`, to: `${m}-${String(new Date(Date.UTC(y, mm, 0)).getUTCDate()).padStart(2, '0')}`, label: 'Objetivo del mes' };
+  }
+  if (state.period === 'year') { const y = state.date.slice(0, 4); return { from: `${y}-01-01`, to: `${y}-12-31`, label: 'Objetivo del año' }; }
+  if (state.period === 'custom' && state.customFrom && state.customTo) return { from: state.customFrom, to: state.customTo, label: 'Objetivo del período' };
+  return null;
+}
+
+// El objetivo se muestra cuando se mira UNA sucursal (el encargado, siempre la suya).
+function goalBranch() {
+  if (!isAdmin()) return activeBranchId() || null;
+  return state.branches.length === 1 ? state.branches[0] : null;
+}
+
+async function loadGoal() {
+  const rd = rangeDays(); const b = goalBranch();
+  state.goal = null;
+  if (!rd || !b) return;
+  const info = await fetchGoalSummary(b, rd.from, rd.to);
+  // Si mientras tanto cambió lo que se mira, este resultado ya no sirve.
+  const now = rangeDays();
+  if (info && goalBranch() === b && now && now.from === rd.from && now.to === rd.to) state.goal = { info, label: rd.label };
 }
 
 async function load(el) {
@@ -138,7 +178,39 @@ async function load(el) {
   }));
 
   state.entries = [...saleEntries, ...returnEntries].sort((a, b) => String(b.datetime).localeCompare(String(a.datetime)));
+  state.stale = false;
+  await loadGoal();
   render(el);
+}
+
+// Pestañas del módulo: el historial de siempre y los objetivos festivos (solo admin).
+function tabsHtml() {
+  if (!isAdmin()) return '';
+  const tab = (id, icon, label) => `<button data-tab="${id}" class="px-3 py-1.5 text-sm font-black rounded-lg flex items-center gap-1.5 ${state.tab === id ? 'bg-[#d82f1e] text-white' : 'bg-[#fff1e6] text-[#7d6c5c] dark:bg-[#2a2018]'}"><span class="material-symbols-outlined text-base">${icon}</span>${label}</button>`;
+  return `<div class="flex gap-2 mb-4">${tab('historial', 'receipt_long', 'Historial')}${tab('objetivos', 'flag', 'Objetivos festivos')}</div>`;
+}
+
+function wireTabs(el) {
+  el.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
+    const next = b.dataset.tab;
+    if (next === state.tab) return;
+    if (state.tab === 'objetivos' && hasUnsavedGoals() && !window.confirm('Hay objetivos sin guardar. ¿Salir sin guardar?')) return;
+    state.tab = next;
+    if (next === 'historial') load(el); else render(el);
+  }));
+}
+
+function renderGoalsTab(el) {
+  el.innerHTML = `
+    <div class="mb-5">
+      <h1 class="text-3xl font-black text-[#241a0d] dark:text-[#fff1e6]">Ventas</h1>
+      <p class="text-sm text-[#7d6c5c] mt-1">Objetivos festivos · objetivo de venta por día y cuánto falta para lograrlo</p>
+    </div>
+    ${tabsHtml()}
+    <div id="v-goals"></div>`;
+  wireTabs(el);
+  const branches = Object.entries(state.brMap || {}).map(([id, name]) => ({ id, name }));
+  mountGoalsTab(el.querySelector('#v-goals'), { branches });
 }
 
 function filtered() {
@@ -158,6 +230,7 @@ function filtered() {
 }
 
 function render(el) {
+  if (state.tab === 'objetivos' && isAdmin()) { renderGoalsTab(el); return; }
   const list = filtered();
   // Ventas: suman al facturado. Devoluciones/cambios: impacta la DIFERENCIA neta, no lo
   // devuelto bruto. inv = llevado − devuelto (+ el cliente pagó → entra a facturado;
@@ -192,8 +265,9 @@ function render(el) {
         <p class="text-sm text-[#7d6c5c] mt-1">Historial de ventas y devoluciones</p>
       </div>
     </div>
+    ${tabsHtml()}
 
-    <div class="grid grid-cols-2 md:grid-cols-3 gap-3 mb-5">
+    <div class="grid grid-cols-2 ${state.goal ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-3 mb-5">
       <div class="ing-card p-4">
         <div class="text-[10px] font-black uppercase text-[#7d6c5c]">Total facturado</div>
         <div class="text-3xl font-black text-[#d82f1e] mt-1">${money(facturado)}</div>
@@ -208,6 +282,7 @@ function render(el) {
         <div class="text-[10px] font-black uppercase text-[#7d6c5c]">Neto</div>
         <div class="text-3xl font-black text-green-700 mt-1">${money(neto)}</div>
       </div>
+      ${state.goal ? goalCardHtml(state.goal.info, state.goal.label) : ''}
     </div>
 
     <div class="ing-card p-2.5 mb-4">
@@ -336,6 +411,7 @@ function lineItem(it, badge) {
 }
 
 function wire(el) {
+  wireTabs(el);
   const reRender = () => render(el);
   el.querySelectorAll('[data-period]').forEach(b => b.addEventListener('click', () => {
     state.period = b.dataset.period;
@@ -368,7 +444,7 @@ function wire(el) {
     mountMultiFilter(el, 'v-methods', { options: methodNames.map(n => ({ id: n, name: n, count: cnt(e => (e.payments || []).some(p => (p.methodName || p.methodId) === n)) })),
       selected: state.methods, onChange: setF('methods'), searchPlaceholder: 'Buscar medio de pago…' });
     if (isAdmin()) mountMultiFilter(el, 'v-branches', { options: Object.entries(state.brMap || {}).map(([id, name]) => ({ id, name, count: all.filter(e => e.branchId === id).length })),
-      selected: state.branches, onChange: setF('branches') });
+      selected: state.branches, onChange: async (vals) => { state.branches = vals; await loadGoal(); reRender(); } });
     mountMultiFilter(el, 'v-sources', { options: [
       { id: 'pos', name: 'POS (local)', count: cnt(e => (e.source || 'pos') === 'pos') },
       { id: 'tn', name: 'Tienda Nube', count: cnt(e => e.source === 'tn') },

@@ -25,6 +25,7 @@ import { imagesRoutes } from './routes/images.js';
 import { purchasesRoutes } from './routes/purchases.js';
 import { catalogRoutes } from './routes/catalog.js';
 import { metricsRoutes } from './routes/metrics.js';
+import { salesGoalsRoutes } from './routes/salesGoals.js';
 import { settingsRoutes } from './routes/settings.js';
 import { employeesRoutes } from './routes/employees.js';
 import { transfersRoutes } from './routes/transfers.js';
@@ -202,6 +203,7 @@ async function main() {
   await app.register(purchasesRoutes, { prefix: '/api' });
   await app.register(catalogRoutes, { prefix: '/api' });
   await app.register(metricsRoutes, { prefix: '/api' });
+  await app.register(salesGoalsRoutes, { prefix: '/api' });
   await app.register(syncRoutes, { prefix: '/api' });
   await app.register(pushRoutes, { prefix: '/api' });
   // Webhooks SIN prefix /api porque TN/ML los consultan en URL p\u00fablica

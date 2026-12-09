@@ -1,5 +1,6 @@
 import { prisma } from '../db.js';
 import type { Prisma } from '@prisma/client';
+import { monthGoal } from './salesGoals.js';
 
 // =========================================================
 // MÉTRICAS / INFORMES (lectura agregada desde Postgres)
@@ -242,6 +243,11 @@ export async function getDashboard(params: { branchId?: string; month: string; t
     select: { number: true, datetime: true, total: true, branchId: true },
   });
 
+  // Objetivo del mes (si hay objetivos cargados en Ventas → Objetivos festivos).
+  // "Hoy" se toma del reloj del servidor en hora argentina (el que manda la pantalla puede
+  // venir corrido de noche), para no dar por cerrado un día que todavía está en curso.
+  const goal = await monthGoal({ branchId, month, today: arKey(new Date(), 10) }).catch(() => null);
+
   const monthTotal = monthAggR._sum.total ?? 0;
   const monthCount = monthAggR._count ?? 0;
   return {
@@ -259,6 +265,7 @@ export async function getDashboard(params: { branchId?: string; month: string; t
     birthdays,
     methods, topProducts, byCategory, serie30,
     recent: recentSales,
+    goal,
   };
 }
 

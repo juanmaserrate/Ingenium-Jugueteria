@@ -184,6 +184,8 @@ function renderShell(el) {
       ${kpiCard('kpi-inv', 'Inventario (costo)', 'inventory_2', '#0ea5e9')}
     </div>
 
+    <div id="dash-goal" class="hidden mb-5"></div>
+
     <div class="grid grid-cols-4 gap-4 mb-6">
       ${alertKpiCard('kpi-stock', 'Stock crítico', 'warning', '/inventory', '#f59e0b')}
       ${alertKpiCard('kpi-checks', 'Cheques pendientes', 'receipt_long', '/checks', '#dc2626')}
@@ -290,7 +292,7 @@ async function refreshAll(el) {
   const branchName = branch ? (state.branches.find(b => b.id === branch)?.name || '—') : 'Todas las sucursales';
 
   const greeting = el.querySelector('#dash-greeting');
-  if (greeting) greeting.innerHTML = `Hola <b>${currentSession()?.user_name || 'usuario'}</b> · Vista de <b>${branchName}</b> · ${fmtDate(today)}`;
+  if (greeting) greeting.innerHTML = `Hola <b>${currentSession()?.user_name || 'usuario'}</b> · Vista de <b>${branchName}</b> · ${fmtDate(new Date())}`;
   const brName = el.querySelector('#dash-branch-name');
   if (brName) brName.textContent = branchName;
 
@@ -320,12 +322,49 @@ async function refreshAll(el) {
   setKpi(el, 'kpi-expenses', money0(d.expensesMonth), `Devoluciones: ${money0(d.returnsMonth)}`);
   setKpi(el, 'kpi-birthdays', d.birthdays, `cumpleaños este mes`);
 
+  renderGoal(el, d.goal);
+
   lastChartEl = el; lastChartData = d; // para re-pintar al cambiar de tema
   renderSalesChart(el, d.serie30 || []);
   renderMethodsChart(el, d.methods || []);
   renderTopProductsChart(el, d.topProducts || []);
   renderCategoryChart(el, d.byCategory || []);
   renderActivity(el, d.recent || []);
+}
+
+// Objetivo del mes (cargado en Ventas → Objetivos festivos): cuánto es y cuánto falta.
+function renderGoal(el, goal) {
+  const box = el.querySelector('#dash-goal');
+  if (!box) return;
+  if (!goal || !(goal.goal > 0)) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const reached = goal.sold >= goal.goal;
+  const pct = Math.round((goal.sold / goal.goal) * 100);
+  const d = goal.diffToYesterday || 0;
+  const ritmo = d === 0 ? 'Hasta ayer: justo en el objetivo'
+    : `Hasta ayer: <b style="color:${d > 0 ? '#15803d' : '#d82f1e'}">${money0(Math.abs(d))} ${d > 0 ? 'arriba' : 'abajo'}</b> del objetivo acumulado`;
+  const hoy = goal.todayGoal != null ? ` · Hoy: objetivo ${money0(goal.todayGoal)}, vendido ${money0(goal.todaySold || 0)}` : '';
+  const names = (goal.branchNames || []).join(' + ');
+  box.innerHTML = `
+    <div class="ing-card">
+      <div class="flex flex-wrap justify-between items-end gap-4">
+        <div>
+          <div class="text-[0.625rem] font-black text-[#7d6c5c] uppercase tracking-[0.2em]">Objetivo del mes${names ? ` · ${names}` : ''}</div>
+          <div class="text-3xl font-black text-[#241a0d] mt-2">${money0(goal.goal)}</div>
+          <div class="text-xs text-[#7d6c5c] mt-1">Vendido ${money0(goal.sold)} · ${pct}% del objetivo</div>
+        </div>
+        <div class="text-right">
+          <div class="text-[0.625rem] font-black text-[#7d6c5c] uppercase tracking-[0.2em]">${reached ? 'Objetivo superado por' : 'Falta para lograrlo'}</div>
+          <div class="text-3xl font-black mt-2" style="color:${reached ? '#15803d' : '#d82f1e'}">${money0(reached ? goal.exceeded : goal.remaining)}</div>
+          <a href="#/ventas" id="dash-goal-link" class="text-xs font-bold text-[#d82f1e] hover:underline">Ver día por día →</a>
+        </div>
+      </div>
+      <div class="mt-3 h-2.5 rounded-full overflow-hidden" style="background:rgba(125,108,92,.18)">
+        <div style="height:100%;width:${Math.min(100, pct)}%;background:${reached ? '#16a34a' : '#d82f1e'}"></div>
+      </div>
+      <div class="text-xs text-[#7d6c5c] mt-2">${ritmo}${hoy}</div>
+    </div>`;
+  box.classList.remove('hidden');
+  box.querySelector('#dash-goal-link')?.addEventListener('click', () => { try { sessionStorage.setItem('ventas_tab', 'objetivos'); } catch { /* noop */ } });
 }
 
 function upsertChart(canvas, config) {
