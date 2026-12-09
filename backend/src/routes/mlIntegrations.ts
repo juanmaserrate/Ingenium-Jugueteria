@@ -574,6 +574,9 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
         dropIndexes: z.array(z.number().int().min(0).max(20)).max(20).optional(),
         attributes: z.array(z.object({ id: z.string().max(60), value_name: z.string().max(200) })).max(20).optional(),
         description: z.string().min(10).max(5000).optional(),
+        // Reemplazar TODAS las fotos por estas (solo fotos que ya están en Mercado Libre, p. ej.
+        // las de la ficha de catálogo del mismo código de barras). La primera queda de portada.
+        pictureUrls: z.array(z.string().regex(/^https:\/\/http2\.mlstatic\.com\/[\w\-./]+$/)).min(1).max(10).optional(),
       })).min(1).max(50) }).parse(req.body ?? {});
       const { requireMlClient } = await import('../mercadolibre/client.js');
       const { mlErrorText } = await import('../mercadolibre/repairPure.js');
@@ -597,6 +600,7 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
             if (!order.length) throw new Error('No puede quedar sin fotos');
             body.pictures = order.map((o) => ({ id: o.p.id }));
           }
+          if (x.pictureUrls?.length) body.pictures = x.pictureUrls.map((source) => ({ source }));
           if (x.attributes?.length) body.attributes = x.attributes;
           // Descripción propia para Mercado Libre (texto plano), distinta de la del sistema.
           let descChanged = false;
