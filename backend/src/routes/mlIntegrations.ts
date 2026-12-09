@@ -731,6 +731,27 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       const { flexItems } = await import('../mercadolibre/installments.js');
       return flexItems(b.itemIds, b.action);
     });
+    // Por qué Mercado Libre frenó una publicación y qué pide para reactivarla (SOLO LECTURA).
+    r.post('/ml-mass/moderations', adminOnly, async (req) => {
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(40) }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const { mlErrorText } = await import('../mercadolibre/repairPure.js');
+      const ml = await requireMlClient();
+      const out: any[] = [];
+      for (const itemId of b.itemIds) {
+        try {
+          const res: any = await ml.lastModeration(itemId);
+          const list: any[] = Array.isArray(res) ? res : res ? [res] : [];
+          out.push({ itemId, moderations: list.map((m) => ({
+            name: m?.name ?? null, date: m?.date_created ?? null,
+            evidences: (m?.evidences ?? []).map((e: any) => ({ section: e?.section_name ?? null, text: e?.text_matched ?? null })),
+            reason: (m?.wordings ?? []).filter((w: any) => w?.type === 'REASON').map((w: any) => String(w.value)).join(' '),
+            remedy: (m?.wordings ?? []).filter((w: any) => w?.type === 'REMEDY').map((w: any) => String(w.value)).join(' '),
+          })) });
+        } catch (err: any) { out.push({ itemId, error: `${err?.response?.status ?? ''} ${mlErrorText(err)}`.trim().slice(0, 200) }); }
+      }
+      return out;
+    });
     // Cuotas: cuánto cobra ML hoy y cuánto cobraría con cada opción de cuotas (SOLO LECTURA).
     r.post('/ml-mass/installments-quote', adminOnly, async (req) => {
       const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(25) }).parse(req.body ?? {});

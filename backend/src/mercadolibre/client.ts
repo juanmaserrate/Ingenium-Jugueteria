@@ -182,6 +182,9 @@ export class MlClient {
   flexItem(site: string, itemId: string) { return this.req({ method: 'get', url: `/flex/sites/${site}/items/${itemId}/v2` }); }
   flexItemOn(site: string, itemId: string) { return this.req({ method: 'post', url: `/flex/sites/${site}/items/${itemId}/v2` }); }
 
+  // Última moderación de una publicación: motivo y qué pide ML para reactivarla (solo lee).
+  lastModeration(itemId: string) { return this.req({ method: 'get', url: `/moderations/last_moderation/${itemId}-ITM` }); }
+
   // --- Notificaciones perdidas ---
   getMyFeeds(params: Record<string, any> = {}) { return this.req({ method: 'get', url: '/myfeeds', params }); }
 }
