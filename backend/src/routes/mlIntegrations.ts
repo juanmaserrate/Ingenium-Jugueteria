@@ -738,6 +738,18 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       const { flexItems } = await import('../mercadolibre/installments.js');
       return flexItems(b.itemIds, b.action);
     });
+    // Visitas de publicaciones propias en los últimos días (SOLO LECTURA).
+    r.post('/ml-mass/visits', adminOnly, async (req) => {
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(40), days: z.number().int().min(1).max(150).optional() }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const ml = await requireMlClient();
+      const out: any[] = [];
+      for (const itemId of b.itemIds) {
+        try { const v: any = await ml.itemVisits(itemId, b.days ?? 30); out.push({ itemId, visits: Number(v?.total_visits) || 0 }); }
+        catch (err: any) { out.push({ itemId, visits: null, error: String(err?.response?.status ?? err?.message ?? '') }); }
+      }
+      return out;
+    });
     // Por qué Mercado Libre frenó una publicación y qué pide para reactivarla (SOLO LECTURA).
     r.post('/ml-mass/moderations', adminOnly, async (req) => {
       const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(40) }).parse(req.body ?? {});

@@ -185,6 +185,9 @@ export class MlClient {
   // Última moderación de una publicación: motivo y qué pide ML para reactivarla (solo lee).
   lastModeration(itemId: string) { return this.req({ method: 'get', url: `/moderations/last_moderation/${itemId}-ITM` }); }
 
+  // Visitas de una publicación en los últimos N días (solo lee).
+  itemVisits(itemId: string, days: number) { return this.req({ method: 'get', url: `/items/${itemId}/visits/time_window`, params: { last: days, unit: 'day' } }); }
+
   // --- Notificaciones perdidas ---
   getMyFeeds(params: Record<string, any> = {}) { return this.req({ method: 'get', url: '/myfeeds', params }); }
 }
