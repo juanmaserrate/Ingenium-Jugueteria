@@ -117,6 +117,10 @@ export class MlClient {
   searchSellerItems(sellerId: string, params: Record<string, any> = {}) {
     return this.req({ method: 'get', url: `/users/${sellerId}/items/search`, params });
   }
+  // Tipo de publicación (gold_special = sin cuotas, gold_pro = con cuotas). ML permite ir y volver sin cargo.
+  setListingType(itemId: string, listingTypeId: string) { return this.req({ method: 'post', url: `/items/${itemId}/listing_type`, data: { id: listingTypeId } }); }
+  // ¿La categoría admite esta campaña de cuotas (3x_campaign, pcj-co-funded...)? Solo lectura.
+  campaignCategoryEnabled(tag: string, categoryId: string) { return this.req({ method: 'post', url: `/special_installments/${tag}/categories/${categoryId}/enabled` }); }
   // Multiget de items (hasta 20 ids) con atributos acotados.
   getItemsMulti(ids: string[], attributes?: string) {
     return this.req({ method: 'get', url: `/items`, params: { ids: ids.join(','), ...(attributes ? { attributes } : {}) } });

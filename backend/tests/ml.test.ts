@@ -612,3 +612,36 @@ test('preguntas ML: la respuesta se limpia y se valida antes de publicarla', () 
   assert.equal(cleanAnswerText('a'.repeat(ANSWER_MAX_CHARS)).length, ANSWER_MAX_CHARS);
   assert.throws(() => cleanAnswerText('a'.repeat(ANSWER_MAX_CHARS + 1)), /muy larga/);
 });
+
+// --- Cuotas: qué se cambia en cada publicación ---
+import { nextTags, planInstallments, campaignOf } from '../src/mercadolibre/installmentsPure.js';
+
+test('cuotas: las etiquetas conservan las propias y reemplazan la campaña', () => {
+  assert.deepEqual(nextTags(['good_quality_picture', 'pcj-co-funded', 'immediate_payment'], '3x_campaign'), ['good_quality_picture', 'immediate_payment', '3x_campaign']);
+  assert.deepEqual(nextTags(['3x_campaign', 'immediate_payment'], null), ['immediate_payment']);
+  assert.deepEqual(nextTags(undefined, '3x_campaign'), ['3x_campaign']);
+  assert.equal(campaignOf(['a', '9x_campaign']), '9x_campaign');
+  assert.equal(campaignOf(['a']), null);
+});
+
+test('cuotas: plan para pasar a 3 cuotas', () => {
+  const it = { status: 'active', listing_type_id: 'gold_special', tags: ['immediate_payment'], condition: 'new' };
+  assert.deepEqual(planInstallments(it, 'x3', true), { action: 'change', setType: 'gold_pro', setTags: true });
+  // 6 cuotas (con cuotas, sin campaña): solo falta la etiqueta
+  assert.deepEqual(planInstallments({ ...it, listing_type_id: 'gold_pro' }, 'x3', true), { action: 'change', setType: null, setTags: true });
+  assert.deepEqual(planInstallments({ ...it, listing_type_id: 'gold_pro', tags: ['3x_campaign'] }, 'x3', true), { action: 'already' });
+  // nunca se pasa a "con cuotas" si la categoría no admite la campaña o no se pudo consultar
+  assert.equal(planInstallments(it, 'x3', false).action, 'skip');
+  assert.equal(planInstallments(it, 'x3', null).action, 'skip');
+  assert.equal(planInstallments({ ...it, condition: 'used' }, 'x3', true).action, 'skip');
+  assert.equal(planInstallments({ ...it, status: 'closed' }, 'x3', true).action, 'skip');
+  assert.equal(planInstallments({ ...it, status: 'paused' }, 'x3', true).action, 'change');
+  assert.equal(planInstallments({ ...it, listing_type_id: 'free' }, 'x3', true).action, 'skip');
+});
+
+test('cuotas: plan para volver a sin cuotas', () => {
+  const pro = { status: 'active', listing_type_id: 'gold_pro', tags: ['3x_campaign'], condition: 'new' };
+  assert.deepEqual(planInstallments(pro, 'sin', null), { action: 'change', setType: 'gold_special', setTags: true });
+  assert.deepEqual(planInstallments({ ...pro, listing_type_id: 'gold_special', tags: [] }, 'sin', null), { action: 'already' });
+  assert.deepEqual(planInstallments({ ...pro, listing_type_id: 'gold_special', tags: ['pcj-co-funded'] }, 'sin', null), { action: 'change', setType: null, setTags: true });
+});

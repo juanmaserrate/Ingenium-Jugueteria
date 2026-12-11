@@ -813,6 +813,26 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return installmentsQuote(b.itemIds);
     });
 
+    // Cuotas: APLICAR una opción a las publicaciones vinculadas (cambia la comisión por venta).
+    // Sin itemIds = todas, y además fija cómo salen las publicaciones nuevas. Corre en el servidor.
+    r.post('/ml-mass/installments-apply', adminOnly, async (req) => {
+      const b = z.object({
+        target: z.enum(['x3', 'sin']),
+        itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(20000).optional(),
+      }).parse(req.body ?? {});
+      const { startInstallmentsApply } = await import('../mercadolibre/installmentsApply.js');
+      return startInstallmentsApply(b);
+    });
+    r.get('/ml-mass/installments-apply', adminOnly, async (req) => {
+      const { installmentsApplyStatus } = await import('../mercadolibre/installmentsApply.js');
+      return installmentsApplyStatus((req.query as any).rows === '1');
+    });
+    r.post('/ml-mass/installments-apply/stop', adminOnly, async () => {
+      const { stopInstallmentsApply } = await import('../mercadolibre/installmentsApply.js');
+      return stopInstallmentsApply();
+    });
+
     // --- Preguntas de compradores: se leen en vivo de ML y se responden desde el sistema ---
     const mlError = (err: any) => {
       const d = err?.response?.data;

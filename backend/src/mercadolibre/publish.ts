@@ -282,6 +282,8 @@ async function publishProductCore(input: PublishInput): Promise<any> {
   const applyDescription = async (id: string) => {
     if (product.description) { try { await ml.setItemDescription(id, stripHtml(product.description)); } catch { /* no fatal */ } }
     try { await applyStoreTermsToItem(id, ml); } catch { /* no fatal */ }
+    // Si el vendedor eligió 3 cuotas para todas sus publicaciones, la nueva también las lleva.
+    try { const { applyDefaultInstallments } = await import('./installmentsApply.js'); await applyDefaultInstallments(id, ml); } catch { /* no fatal */ }
   };
   const markPublished = () => prisma.product.update({ where: { id: product.id }, data: { publishedMeli: true } }).catch(() => {});
 
