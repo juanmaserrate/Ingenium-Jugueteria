@@ -548,13 +548,20 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
     });
     // Diagnóstico: fichas del catálogo de ML para un código de barras, o una ficha por id (solo lee).
     r.get('/integrations/ml/catalog-product', adminOnly, async (req, reply) => {
-      const q = req.query as { gtin?: string; id?: string };
+      const q = req.query as { gtin?: string; id?: string; q?: string };
       try {
         const ml = await (await import('../mercadolibre/client.js')).requireMlClient();
         if (q.id) {
           const id = String(q.id).toUpperCase();
           if (!/^ML[A-Z]\d+$/.test(id)) return reply.status(400).send({ error: 'id inválido' });
           return await ml.catalogProduct(id);
+        }
+        // Buscar fichas por nombre (solo lee): para elegir a mano a cuál asociar un producto.
+        if (q.q) {
+          const text = String(q.q).trim().slice(0, 120);
+          if (text.length < 3) return reply.status(400).send({ error: 'texto muy corto' });
+          const res: any = await ml.productSearch({ status: 'active', site_id: 'MLA', q: text, limit: 10 });
+          return { results: (res?.results ?? []).map((p: any) => ({ id: p.id, name: p.name, status: p.status, domain_id: p.domain_id, picture: p.pictures?.[0]?.url ?? null })) };
         }
         const gtin = String(q.gtin ?? '').trim();
         if (!/^\d{8,14}$/.test(gtin)) return reply.status(400).send({ error: 'código inválido' });
