@@ -738,6 +738,34 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       const { flexItems } = await import('../mercadolibre/installments.js');
       return flexItems(b.itemIds, b.action);
     });
+    // Título y foto de portada de publicaciones propias, para revisar a simple vista que cada
+    // producto esté vinculado a la publicación correcta (SOLO LECTURA).
+    r.post('/ml-mass/items-brief', adminOnly, async (req) => {
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(200) }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const ml = await requireMlClient();
+      const out: any[] = [];
+      for (let i = 0; i < b.itemIds.length; i += 20) {
+        const chunk = b.itemIds.slice(i, i + 20);
+        try {
+          const res: any = await ml.getItemsMulti(chunk, 'id,title,thumbnail,secure_thumbnail,permalink,status,catalog_listing,catalog_product_id,attributes');
+          for (const e of Array.isArray(res) ? res : []) {
+            const it = e?.body;
+            if (e?.code !== 200 || !it?.id) { out.push({ itemId: it?.id ?? null, error: String(e?.code ?? '') }); continue; }
+            const attr = (id: string) => (Array.isArray(it.attributes) ? it.attributes : []).find((a: any) => a?.id === id)?.value_name ?? null;
+            out.push({
+              itemId: it.id, title: it.title ?? '', status: it.status ?? '', permalink: it.permalink ?? null,
+              thumbnail: String(it.secure_thumbnail ?? it.thumbnail ?? '').replace(/^http:\/\//i, 'https://') || null,
+              catalogListing: !!it.catalog_listing, catalogProductId: it.catalog_product_id ?? null,
+              gtin: attr('GTIN'), brand: attr('BRAND'),
+            });
+          }
+        } catch (err: any) {
+          for (const id of chunk) out.push({ itemId: id, error: String(err?.response?.status ?? err?.message ?? '') });
+        }
+      }
+      return out;
+    });
     // Visitas de publicaciones propias en los últimos días (SOLO LECTURA).
     r.post('/ml-mass/visits', adminOnly, async (req) => {
       const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(40), days: z.number().int().min(1).max(150).optional() }).parse(req.body ?? {});
