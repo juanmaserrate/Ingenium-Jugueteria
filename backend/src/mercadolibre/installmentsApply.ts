@@ -24,7 +24,6 @@ type ApplyState = {
 
 const KV = { collection: 'ml_mass', key: 'installments_apply' };
 const DEFAULT_KEY = 'ml_installments_default'; // 'x3' = las publicaciones nuevas también salen con 3 cuotas
-const ITEM_FIELDS = 'id,status,listing_type_id,tags,category_id,condition';
 let job: ApplyState | null = null;
 let stopAsked = false;
 
@@ -71,7 +70,7 @@ async function putTags(ml: MlClient, itemId: string, tags: unknown, tag: string 
 }
 
 
-// Aplica el destino a UNA publicación ya leída de ML (campos de ITEM_FIELDS).
+// Aplica el destino a UNA publicación ya leída de ML (GET /items/{id}).
 export async function applyInstallmentsToItem(ml: MlClient, it: any, target: ApplyTarget): Promise<ApplyRow> {
   const t = APPLY_TARGETS[target];
   const itemId = String(it?.id ?? '');
@@ -158,8 +157,6 @@ export async function startInstallmentsApply(opts: { target: ApplyTarget; itemId
 
 async function run(j: ApplyState, ids: string[]) {
   const ml = await requireMlClient();
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += 20) chunks.push(ids.slice(i, i + 20));
   const push = (row: ApplyRow) => {
     j.rows.push(row); j.done++;
     if (row.result === 'changed') j.changed++; else if (row.result === 'already') j.already++;
@@ -167,25 +164,20 @@ async function run(j: ApplyState, ids: string[]) {
   };
   let next = 0;
   let sinceSave = 0;
+  // Se lee cada publicación de a una: ML rechaza (403) la lectura en lote para esta aplicación.
   const worker = async () => {
-    while (next < chunks.length && !stopAsked) {
-      const chunk = chunks[next++];
-      let bodies = new Map<string, any>();
-      try {
-        const res: any = await ml.getItemsMulti(chunk, ITEM_FIELDS);
-        for (const e of Array.isArray(res) ? res : []) if (e?.code === 200 && e?.body?.id) bodies.set(String(e.body.id), e.body);
-      } catch { bodies = new Map(); }
-      for (const id of chunk) {
-        if (stopAsked) break;
-        const it = bodies.get(id);
-        if (!it) { push({ itemId: id, result: 'error', detail: 'No se pudo leer de Mercado Libre', status: null, prevType: null, prevCampaign: null }); continue; }
-        push(await applyInstallmentsToItem(ml, it, j.target));
-      }
-      if (++sinceSave >= 5) { sinceSave = 0; await save(j); }
+    while (next < ids.length && !stopAsked) {
+      const id = ids[next++];
+      let it: any = null;
+      let readErr = '';
+      try { it = await ml.getItem(id); } catch (err: any) { readErr = errText(err); }
+      if (!it?.id) push({ itemId: id, result: 'error', detail: `No se pudo leer de Mercado Libre${readErr ? `: ${readErr}` : ''}`, status: null, prevType: null, prevCampaign: null });
+      else push(await applyInstallmentsToItem(ml, it, j.target));
+      if (++sinceSave >= 60) { sinceSave = 0; await save(j); }
     }
   };
-  // De a 3 en paralelo: son dos o tres llamadas por publicación; sin pasarse del límite de ML.
-  await Promise.all([worker(), worker(), worker()]);
+  // De a 4 en paralelo: rápido sin pasarse del límite de ML.
+  await Promise.all([worker(), worker(), worker(), worker()]);
   j.status = stopAsked ? 'stopped' : 'done';
   j.message = stopAsked ? 'Se frenó a pedido: relanzarlo sigue con lo que falta.' : null;
   j.finishedAt = new Date().toISOString();
@@ -197,8 +189,7 @@ async function run(j: ApplyState, ids: string[]) {
 export async function applyDefaultInstallments(itemId: string, ml: MlClient): Promise<void> {
   try {
     if ((await getSetting(DEFAULT_KEY)) !== 'x3') return;
-    const res: any = await ml.getItemsMulti([itemId], ITEM_FIELDS);
-    const it = (Array.isArray(res) ? res : [])[0]?.body;
+    const it: any = await ml.getItem(itemId);
     if (it?.id) await applyInstallmentsToItem(ml, it, 'x3');
   } catch { /* no fatal */ }
 }
