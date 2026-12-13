@@ -57,18 +57,20 @@ async function categoryEnabled(ml: MlClient, tag: string, categoryId: string): P
 
 const errText = (err: any) => `${err?.response?.status ?? ''} ${mlErrorText(err)}`.trim().slice(0, 220);
 
-// ML pide mandar todas las etiquetas que ya tenía la publicación. Si rechaza alguna de las
-// propias (las pone el sistema de ML), se manda solo la de la campaña.
+// ML pide mandar todas las etiquetas que ya tenía la publicación, y no deja agregar ni quitar las
+// que maneja él (p. ej. al cambiar el tipo saca solo las campañas del tipo anterior). Si rechaza
+// la lista, se vuelve a leer la publicación y se reintenta con las etiquetas que tiene AHORA.
 async function putTags(ml: MlClient, itemId: string, tags: unknown, tag: string | null) {
   try { await ml.updateItem(itemId, { tags: nextTags(tags, tag) }); }
   catch (err: any) {
     const st = Number(err?.response?.status);
-    if (!tag || !(st >= 400 && st < 500)) throw err;
-    try { await ml.updateItem(itemId, { tags: [tag] }); }
-    catch (e2: any) { throw Object.assign(e2, { _first: errText(err) }); }
+    if (!(st >= 400 && st < 500)) throw err;
+    try {
+      const fresh: any = await ml.getItem(itemId);
+      await ml.updateItem(itemId, { tags: nextTags(fresh?.tags, tag) });
+    } catch (e2: any) { throw Object.assign(e2, { _first: errText(err) }); }
   }
 }
-
 
 // Aplica el destino a UNA publicación ya leída de ML (GET /items/{id}).
 export async function applyInstallmentsToItem(ml: MlClient, it: any, target: ApplyTarget): Promise<ApplyRow> {
@@ -102,7 +104,7 @@ export async function applyInstallmentsToItem(ml: MlClient, it: any, target: App
     if (type !== t.listingType || campaign !== t.tag) throw new Error(`No quedó aplicado (tipo ${type || '?'}, campaña ${campaign ?? 'ninguna'})`);
     return { ...base, result: 'changed', detail: null };
   } catch (err: any) {
-    let detail = `Al ${step}: ${errText(err)}${err?._first ? ` (con todas las etiquetas: ${err._first})` : ''}`;
+    let detail = `Al ${step}: ${errText(err)}${err?._first ? ` (primer intento: ${err._first})` : ''}`;
     // Nunca dejarla "con cuotas" sin la campaña (serían 6 cuotas, más caras): vuelve al tipo anterior.
     if (typeChanged && t.tag && prevType) {
       try { await ml.setListingType(itemId, prevType); detail += ' · volvió al tipo anterior'; }
