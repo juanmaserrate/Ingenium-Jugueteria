@@ -629,6 +629,51 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       }
       return out;
     });
+    // Leer el estado de varias publicaciones (de a una: ML rechaza la lectura en lote para esta app).
+    // Solo lectura: estado, stock, si es copia de catálogo, ficha y "user product" (las publicaciones
+    // con el mismo user product comparten stock: la original y su copia de catálogo).
+    r.post('/ml-mass/items-state', adminOnly, async (req) => {
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(100) }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const ml = await requireMlClient();
+      const out: any[] = [];
+      let next = 0;
+      const worker = async () => {
+        while (next < b.itemIds.length) {
+          const id = b.itemIds[next++];
+          try {
+            const it: any = await ml.getItem(id);
+            out.push({ itemId: id, status: it?.status ?? null, qty: Number(it?.available_quantity) || 0, sold: Number(it?.sold_quantity) || 0,
+              title: it?.title ?? null, catalogListing: !!it?.catalog_listing, catalogProductId: it?.catalog_product_id ?? null,
+              userProductId: it?.user_product_id ?? null, price: it?.price ?? null, dateCreated: it?.date_created ?? null, permalink: it?.permalink ?? null,
+              gtin: (it?.attributes || []).find((a: any) => a.id === 'GTIN')?.value_name ?? null });
+          } catch (err: any) { out.push({ itemId: id, error: String(err?.response?.data?.message ?? err?.message ?? 'error').slice(0, 200) }); }
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      return out;
+    });
+
+    // Cerrar publicaciones SIN borrarlas del panel de ML y sin tocar vínculos de otras publicaciones.
+    // Para publicaciones sueltas (no vinculadas) o copias de catálogo que el sistema no conoce.
+    // Si la publicación está vinculada a un producto, se rechaza: para esas está "Cerrar publicación".
+    r.post('/ml-mass/close-items', adminOnly, async (req) => {
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(50) }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const ml = await requireMlClient();
+      const out: any[] = [];
+      for (const id of b.itemIds) {
+        const linked = await prisma.variantMeliMapping.count({ where: { mlItemId: id } });
+        if (linked) { out.push({ itemId: id, ok: false, detail: 'Está vinculada a un producto: usar Cerrar publicación desde Inventario' }); continue; }
+        try {
+          await ml.updateItem(id, { status: 'closed' });
+          const after: any = await ml.getItem(id).catch(() => null);
+          out.push({ itemId: id, ok: after?.status === 'closed', status: after?.status ?? null });
+        } catch (err: any) { out.push({ itemId: id, ok: false, detail: String(err?.response?.data?.message ?? err?.message ?? 'error').slice(0, 300) }); }
+      }
+      return out;
+    });
+
     // Eliminar del panel de ML publicaciones viejas que ML finalizó y que ya NO están vinculadas a
     // ningún producto del sistema (fueron reemplazadas por una publicación nueva). Solo toca las
     // que están 'closed'; nunca una activa, pausada, en revisión o vinculada. dryRun no borra.
