@@ -681,7 +681,9 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       const out: any[] = [];
       for (const id of b.itemIds) {
         const linked = await prisma.variantMeliMapping.count({ where: { mlItemId: id } });
-        if (linked) { out.push({ itemId: id, ok: false, detail: 'Está vinculada a un producto: usar Cerrar publicación desde Inventario' }); continue; }
+        // Pausar una vinculada no rompe nada (el vínculo y el stock siguen; el envío de stock no la
+        // reactiva). Cerrarla sí: eso va por "Cerrar publicación" desde Inventario.
+        if (linked && !b.pause) { out.push({ itemId: id, ok: false, detail: 'Está vinculada a un producto: usar Cerrar publicación desde Inventario' }); continue; }
         try {
           await ml.updateItem(id, { status: target });
           const after: any = await ml.getItem(id).catch(() => null);
