@@ -658,7 +658,9 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
     // Para publicaciones sueltas (no vinculadas) o copias de catálogo que el sistema no conoce.
     // Si la publicación está vinculada a un producto, se rechaza: para esas está "Cerrar publicación".
     r.post('/ml-mass/close-items', adminOnly, async (req) => {
-      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(50) }).parse(req.body ?? {});
+      // pause: true = pausar (se puede reactivar) en vez de cerrar.
+      const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(50), pause: z.boolean().optional() }).parse(req.body ?? {});
+      const target = b.pause ? 'paused' : 'closed';
       const { requireMlClient } = await import('../mercadolibre/client.js');
       const ml = await requireMlClient();
       const out: any[] = [];
@@ -666,9 +668,9 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
         const linked = await prisma.variantMeliMapping.count({ where: { mlItemId: id } });
         if (linked) { out.push({ itemId: id, ok: false, detail: 'Está vinculada a un producto: usar Cerrar publicación desde Inventario' }); continue; }
         try {
-          await ml.updateItem(id, { status: 'closed' });
+          await ml.updateItem(id, { status: target });
           const after: any = await ml.getItem(id).catch(() => null);
-          out.push({ itemId: id, ok: after?.status === 'closed', status: after?.status ?? null });
+          out.push({ itemId: id, ok: after?.status === target, status: after?.status ?? null });
         } catch (err: any) { out.push({ itemId: id, ok: false, detail: String(err?.response?.data?.message ?? err?.message ?? 'error').slice(0, 300) }); }
       }
       return out;
