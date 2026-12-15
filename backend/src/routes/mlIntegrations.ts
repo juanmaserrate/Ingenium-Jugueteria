@@ -539,6 +539,21 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return startCatalogMatch(b);
     });
     r.post('/ml-catalog/stop', adminOnly, async () => catalogStop());
+    // Nombre de varias fichas de catálogo (solo lee): para comprobar que la ficha a la que ML
+    // asoció una publicación es el mismo producto.
+    r.post('/ml-catalog/products-info', adminOnly, async (req) => {
+      const b = z.object({ ids: z.array(z.string().regex(/^ML[A-Z]\d+$/)).min(1).max(60) }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const ml = await requireMlClient();
+      const out: Array<{ id: string; name?: string; status?: string; domainId?: string; error?: string }> = [];
+      for (const id of b.ids) {
+        try {
+          const p: any = await ml.catalogProduct(id);
+          out.push({ id, name: String(p?.name ?? '').slice(0, 160), status: p?.status ? String(p.status) : undefined, domainId: p?.domain_id ? String(p.domain_id) : undefined });
+        } catch (err: any) { out.push({ id, error: String(err?.response?.data?.message ?? err?.message ?? 'error').slice(0, 120) }); }
+      }
+      return out;
+    });
     // Diagnóstico: lo que responde ML sobre la elegibilidad de una publicación (solo lee).
     r.get('/integrations/ml/item/:id/catalog', adminOnly, async (req, reply) => {
       const id = String((req.params as any).id || '').toUpperCase();
