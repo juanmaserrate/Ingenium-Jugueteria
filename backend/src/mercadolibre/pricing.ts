@@ -8,8 +8,10 @@ import { pickListingPrice, freeShippingApplies, solveTargetPrice, packageFor, DE
 
 const SITE = 'MLA';
 // Si dejar el precio justo debajo del monto de envío gratis conserva al menos esta parte de lo
-// que se gana en el local, se prefiere eso a subirlo mucho para cubrir el envío.
-export const CAP_RATIO = 0.9;
+// que se gana en el local, se prefiere eso a subirlo para cubrir el envío. Decisión del usuario
+// (2026-12-14): el precio de ML tiene que cubrir comisión y gastos, nunca dejar menos que el
+// precio del sistema → 1 (solo se baja si igual queda lo mismo o más).
+export const CAP_RATIO = 1;
 
 export type PricingCtx = {
   ml: MlClient;
