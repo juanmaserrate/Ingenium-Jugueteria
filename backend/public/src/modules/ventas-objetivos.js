@@ -66,12 +66,15 @@ export function goalCardHtml(info, label) {
 // ---------- Pestaña "Objetivos festivos" ----------
 
 const g = { branchId: '', from: '', to: '', data: null, dirty: {}, branches: [] };
+// "Ambas sucursales": objetivos y ventas sumados; se mira, no se edita (se carga por sucursal).
+const ALL = 'all';
+const isAll = () => g.branchId === ALL;
 
 export function hasUnsavedGoals() { return Object.keys(g.dirty).length > 0; }
 
 export async function mountGoalsTab(el, { branches }) {
   g.branches = branches || [];
-  if (!g.branchId || !g.branches.some((b) => b.id === g.branchId)) g.branchId = activeBranchId() || g.branches[0]?.id || '';
+  if (!g.branchId || (!isAll() && !g.branches.some((b) => b.id === g.branchId))) g.branchId = activeBranchId() || g.branches[0]?.id || '';
   g.dirty = {};
   await loadGoals(el);
 }
@@ -93,7 +96,13 @@ async function loadGoals(el) {
 
 function renderGoals(el) {
   const d = g.data, s = d.summary;
-  const branchName = g.branches.find((b) => b.id === g.branchId)?.name || '';
+  const all = isAll();
+  const branchName = all ? 'Ambas sucursales' : (g.branches.find((b) => b.id === g.branchId)?.name || '');
+  const shortName = (id) => (g.branches.find((b) => b.id === id)?.name || '').replace(/^Sucursal\s+/i, '');
+  // Detalle por sucursal debajo del total del día (solo en "Ambas sucursales").
+  const split = (r, key) => (all && Array.isArray(r.byBranch)
+    ? `<div class="text-[10px] font-bold text-[#7d6c5c] whitespace-nowrap">${r.byBranch.map((p) => `${esc(shortName(p.branchId))} ${p[key] == null ? '—' : money0(p[key])}`).join(' · ')}</div>`
+    : '');
   const reached = s.goal > 0 && s.sold >= s.goal;
   const pct = s.goal > 0 ? Math.min(100, Math.round((s.sold / s.goal) * 100)) : 0;
 
@@ -105,16 +114,35 @@ function renderGoals(el) {
         <td class="px-3 py-1.5 whitespace-nowrap font-bold">${dmy(r.date)}${r.isToday ? ' <span class="text-[10px] font-black uppercase text-[#d82f1e]">hoy</span>' : ''}</td>
         <td class="px-3 py-1.5 text-[#7d6c5c]">${dayName(r.date)}</td>
         <td class="px-3 py-1.5 text-right">
-          <input data-goal="${r.date}" inputmode="decimal" autocomplete="off" placeholder="—" value="${val != null ? fmtNum(val) : ''}"
-            class="ing-filter !w-36 text-right font-bold ${r.date in g.dirty ? '!border-[#d82f1e]' : ''}" />
+          ${all
+            ? `<span class="font-bold">${r.goal != null ? money0(r.goal) : '—'}</span>${split(r, 'goal')}`
+            : `<input data-goal="${r.date}" inputmode="decimal" autocomplete="off" placeholder="—" value="${val != null ? fmtNum(val) : ''}"
+            class="ing-filter !w-36 text-right font-bold ${r.date in g.dirty ? '!border-[#d82f1e]' : ''}" />`}
         </td>
-        <td class="px-3 py-1.5 text-right ${future ? 'text-[#b9a999]' : 'font-bold'}">${future ? '—' : money0(r.sold)}</td>
+        <td class="px-3 py-1.5 text-right ${future ? 'text-[#b9a999]' : 'font-bold'}">${future ? '—' : money0(r.sold)}${future ? '' : split(r, 'sold')}</td>
         <td class="px-3 py-1.5 text-right font-black ${r.diff == null ? '' : diffColor(r.diff)}">${r.diff == null ? '' : signed(r.diff)}${r.isToday && r.diff != null ? ' <span class="text-[10px] font-bold text-[#7d6c5c]">en curso</span>' : ''}</td>
         <td class="px-3 py-1.5 text-right font-bold ${r.cumDiff == null ? '' : diffColor(r.cumDiff)}">${r.cumDiff == null ? '' : signed(r.cumDiff)}</td>
       </tr>`;
   }).join('');
 
   const nDirty = Object.keys(g.dirty).length;
+  // Cómo va cada sucursal dentro del total (solo en "Ambas sucursales").
+  const perBranch = all && Array.isArray(d.branches) ? `
+    <div class="grid grid-cols-1 md:grid-cols-${Math.min(3, d.branches.length || 1)} gap-3 mb-4">
+      ${d.branches.map((b) => {
+        const bs = b.summary; const ok = bs.goal > 0 && bs.sold >= bs.goal;
+        const bp = bs.goal > 0 ? Math.round((bs.sold / bs.goal) * 100) : 0;
+        return `<div class="ing-card p-4">
+          <div class="text-[10px] font-black uppercase text-[#7d6c5c]">${esc(b.name)}</div>
+          <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mt-1">
+            <div><span class="text-xs text-[#7d6c5c]">Objetivo</span> <b>${money0(bs.goal)}</b></div>
+            <div><span class="text-xs text-[#7d6c5c]">Vendido</span> <b>${money0(bs.sold)}</b> <span class="text-xs text-[#7d6c5c]">${bp}%</span></div>
+          </div>
+          <div class="text-xs font-black mt-1 ${ok ? 'text-green-700' : 'text-[#d82f1e]'}">${ok ? `Superado por ${money0(bs.exceeded)}` : `Faltan ${money0(bs.remaining)}`}
+            <span class="font-bold ${diffColor(bs.diffToYesterday)}">· hasta ayer ${signed(bs.diffToYesterday)}</span></div>
+        </div>`;
+      }).join('')}
+    </div>` : '';
   el.innerHTML = `
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
       <div class="ing-card p-4">
@@ -138,20 +166,23 @@ function renderGoals(el) {
         <div class="text-xs text-[#7d6c5c]">Vendido ${money0(s.soldToYesterday)} · objetivo ${money0(s.goalToYesterday)}</div>
       </div>
     </div>
-
+    ${perBranch}
     <div class="ing-card p-2.5 mb-4">
       <div class="flex flex-wrap gap-2 items-center">
         <select id="go-branch" class="ing-filter font-bold" title="Sucursal">
           ${g.branches.map((b) => `<option value="${esc(b.id)}" ${b.id === g.branchId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
+          ${g.branches.length > 1 ? `<option value="${ALL}" ${all ? 'selected' : ''}>Ambas sucursales</option>` : ''}
         </select>
         <label class="text-xs font-bold text-[#7d6c5c]">Desde <input id="go-from" type="date" value="${g.from}" class="ing-filter" /></label>
         <label class="text-xs font-bold text-[#7d6c5c]">Hasta <input id="go-to" type="date" value="${g.to}" class="ing-filter" /></label>
         <span class="flex-1"></span>
-        <span id="go-dirty" class="text-xs font-bold text-[#d82f1e] ${nDirty ? '' : 'hidden'}">${nDirty} cambio(s) sin guardar</span>
+        ${all ? '' : `<span id="go-dirty" class="text-xs font-bold text-[#d82f1e] ${nDirty ? '' : 'hidden'}">${nDirty} cambio(s) sin guardar</span>
         <button id="go-cancel" class="ing-btn-secondary !py-1.5 text-sm ${nDirty ? '' : 'hidden'}">Descartar</button>
-        <button id="go-save" class="ing-btn-primary !py-1.5 text-sm" ${nDirty ? '' : 'disabled style="opacity:.5"'}>Guardar objetivos</button>
+        <button id="go-save" class="ing-btn-primary !py-1.5 text-sm" ${nDirty ? '' : 'disabled style="opacity:.5"'}>Guardar objetivos</button>`}
       </div>
-      <p class="text-xs text-[#7d6c5c] mt-2 px-1">Escribí el objetivo de cada día en la columna <b>Objetivo</b> y tocá <b>Guardar objetivos</b>. También podés copiar la columna desde Excel y pegarla en el primer día: se completa hacia abajo. Dejar un día vacío = sin objetivo.</p>
+      ${all
+        ? `<p class="text-xs text-[#7d6c5c] mt-2 px-1">Objetivos y ventas de <b>las dos sucursales sumados</b>. Debajo de cada monto, lo de cada sucursal. Para cargar o cambiar objetivos, elegí una sucursal.</p>`
+        : `<p class="text-xs text-[#7d6c5c] mt-2 px-1">Escribí el objetivo de cada día en la columna <b>Objetivo</b> y tocá <b>Guardar objetivos</b>. También podés copiar la columna desde Excel y pegarla en el primer día: se completa hacia abajo. Dejar un día vacío = sin objetivo.</p>`}
     </div>
 
     <div class="ing-card overflow-x-auto">

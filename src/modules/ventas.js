@@ -94,10 +94,13 @@ function rangeDays() {
   return null;
 }
 
-// El objetivo se muestra cuando se mira UNA sucursal (el encargado, siempre la suya).
+// El objetivo se muestra cuando se mira UNA sucursal (el encargado, siempre la suya) o, para el
+// administrador, todas juntas ('all': objetivos y ventas de las sucursales sumados).
 function goalBranch() {
   if (!isAdmin()) return activeBranchId() || null;
-  return state.branches.length === 1 ? state.branches[0] : null;
+  if (state.branches.length === 1) return state.branches[0];
+  const n = Object.keys(state.brMap || {}).length;
+  return !state.branches.length || (n > 1 && state.branches.length === n) ? 'all' : null;
 }
 
 async function loadGoal() {
@@ -107,7 +110,7 @@ async function loadGoal() {
   const info = await fetchGoalSummary(b, rd.from, rd.to);
   // Si mientras tanto cambió lo que se mira, este resultado ya no sirve.
   const now = rangeDays();
-  if (info && goalBranch() === b && now && now.from === rd.from && now.to === rd.to) state.goal = { info, label: rd.label };
+  if (info && goalBranch() === b && now && now.from === rd.from && now.to === rd.to) state.goal = { info, label: b === 'all' ? `${rd.label} · ambas sucursales` : rd.label };
 }
 
 async function load(el) {

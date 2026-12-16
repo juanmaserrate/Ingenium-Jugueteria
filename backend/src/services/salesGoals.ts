@@ -2,7 +2,7 @@ import { prisma } from '../db.js';
 import { getSetting, setSetting } from './settings.js';
 import { ValidationError } from '../utils/errors.js';
 import {
-  MAX_DAYS, round2, isDay, addDays, listDays, monthBounds, cleanGoals, buildGoals, defaultRange,
+  MAX_DAYS, round2, isDay, addDays, listDays, monthBounds, cleanGoals, buildGoals, defaultRange, mergeGoals, mergeSold,
   type GoalsMap, type DaySold,
 } from './salesGoalMath.js';
 
@@ -76,8 +76,12 @@ export async function soldByDay(branchIds: string[], from: string, to: string): 
   return out;
 }
 
+/** Identificador para ver todas las sucursales juntas (solo administrador). */
+export const ALL_BRANCHES = 'all';
+
 /** Objetivos de una sucursal en un período: tabla por día + resumen. */
 export async function getGoals(params: { branchId: string; from?: string; to?: string; today: string }) {
+  if (params.branchId === ALL_BRANCHES) return getGoalsAll(params);
   const { branchId, today } = params;
   const goals = (await readGoals())[branchId] || {};
   let { from, to } = params;
@@ -88,6 +92,36 @@ export async function getGoals(params: { branchId: string; from?: string; to?: s
   if (days[days.length - 1] !== to) throw new ValidationError(`El período no puede tener más de ${MAX_DAYS} días`);
   const sold = (await soldByDay([branchId], from, to < today ? to : today))[branchId] || {};
   return { branchId, from, to, today, ...buildGoals(days, goals, sold, today) };
+}
+
+/**
+ * Todas las sucursales juntas: objetivos y ventas sumados día por día, más el resumen y el
+ * detalle de cada sucursal (para ver cómo va cada una dentro del total).
+ */
+async function getGoalsAll(params: { from?: string; to?: string; today: string }) {
+  const { today } = params;
+  const all = await readGoals();
+  const branches = await prisma.branch.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } });
+  const branchIds = branches.map((b) => b.id);
+  const goals = mergeGoals(all, branchIds);
+  let { from, to } = params;
+  if (!from || !to) ({ from, to } = defaultRange(goals, today));
+  if (!isDay(from) || !isDay(to)) throw new ValidationError('Fechas inválidas (AAAA-MM-DD)');
+  if (to < from) throw new ValidationError('La fecha "hasta" es anterior a la fecha "desde"');
+  const days = listDays(from, to);
+  if (days[days.length - 1] !== to) throw new ValidationError(`El período no puede tener más de ${MAX_DAYS} días`);
+  const perBranch = await soldByDay(branchIds, from, to < today ? to : today);
+  const total = buildGoals(days, goals, mergeSold(perBranch, branchIds), today);
+  const parts = branches.map((b) => ({ branchId: b.id, name: b.name, ...buildGoals(days, all[b.id] || {}, perBranch[b.id] || {}, today) }));
+  // Detalle por sucursal en cada día (objetivo y vendido), para mostrarlo al lado del total.
+  const rows = total.rows.map((r, i) => ({
+    ...r,
+    byBranch: parts.map((p) => ({ branchId: p.branchId, goal: p.rows[i].goal, sold: p.rows[i].sold })),
+  }));
+  return {
+    branchId: ALL_BRANCHES, from, to, today, rows, summary: total.summary,
+    branches: parts.map((p) => ({ branchId: p.branchId, name: p.name, summary: p.summary })),
+  };
 }
 
 /**

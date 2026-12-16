@@ -55,3 +55,11 @@ test('defaultRange: toma la temporada cargada cerca de hoy; si no hay, el mes', 
   assert.deepEqual(defaultRange({}, '2026-12-09'), { from: '2026-12-01', to: '2026-12-31' });
   assert.deepEqual(defaultRange(g, '2026-06-15'), { from: '2026-06-01', to: '2026-06-30' });
 });
+
+test('mergeGoals y mergeSold: suman las sucursales día por día', async () => {
+  const { mergeGoals, mergeSold } = await import('../src/services/salesGoalMath.js');
+  const g = mergeGoals({ a: { '2026-12-01': 100, '2026-12-02': 50.5 }, b: { '2026-12-01': 30 } }, ['a', 'b', 'c']);
+  assert.deepEqual(g, { '2026-12-01': 130, '2026-12-02': 50.5 });
+  const s = mergeSold({ a: { '2026-12-01': { sold: 10.1, count: 1 } }, b: { '2026-12-01': { sold: 5.2, count: 2 }, '2026-12-03': { sold: 1, count: 1 } } }, ['a', 'b']);
+  assert.deepEqual(s, { '2026-12-01': { sold: 15.3, count: 3 }, '2026-12-03': { sold: 1, count: 1 } });
+});

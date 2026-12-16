@@ -98,6 +98,24 @@ export function buildGoals(days: string[], goals: Record<string, number>, sold: 
   return { rows, summary: s };
 }
 
+/** Suma los objetivos de varias sucursales día por día ("Ambas sucursales"). */
+export function mergeGoals(all: GoalsMap, branchIds: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const b of branchIds) for (const [d, amount] of Object.entries(all[b] || {})) out[d] = round2((out[d] || 0) + amount);
+  return out;
+}
+/** Suma lo vendido de varias sucursales día por día. */
+export function mergeSold(perBranch: Record<string, Record<string, DaySold>>, branchIds: string[]): Record<string, DaySold> {
+  const out: Record<string, DaySold> = {};
+  for (const b of branchIds) {
+    for (const [d, v] of Object.entries(perBranch[b] || {})) {
+      const c = (out[d] ||= { sold: 0, count: 0 });
+      c.sold = round2(c.sold + v.sold); c.count += v.count;
+    }
+  }
+  return out;
+}
+
 /**
  * Período que se muestra si no se pide uno: la temporada cargada alrededor de hoy
  * (por ejemplo 1/12 al 7/1). Si no hay objetivos cerca, el mes en curso.
