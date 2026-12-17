@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self'; object-src 'none'; base-uri 'self'" />
+  <title>Ingenium Precios</title>
+  <meta name="theme-color" content="#d82f1e" />
+  <link rel="manifest" href="/assets/precios/manifest.webmanifest" />
+  <!-- iPhone: "Agregar a pantalla de inicio" la abre como app, sin barra del navegador -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Precios" />
+  <link rel="apple-touch-icon" href="/assets/precios/icon-180.png" />
+  <link rel="icon" type="image/png" href="/assets/precios/icon-192.png" />
+  <link rel="stylesheet" href="/assets/precios/precios.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Ingenium <span>Precios</span></div>
+    <div id="who" class="who"></div>
+  </header>
+
+  <!-- Ingreso: sucursal, usuario y PIN (los mismos del sistema) -->
+  <section id="login" class="card login hidden">
+    <h1>Ingresar</h1>
+    <label>Sucursal<select id="l-branch"></select></label>
+    <label>Usuario<select id="l-user"></select></label>
+    <label>PIN<input id="l-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="12" /></label>
+    <button id="l-go" class="btn primary">Entrar</button>
+    <p id="l-err" class="err"></p>
+  </section>
+
+  <main id="app" class="hidden">
+    <section class="scanner card">
+      <div id="cam" class="cam">
+        <video id="video" playsinline muted></video>
+        <div class="aim"></div>
+        <div id="cam-off" class="cam-off">
+          <button id="cam-start" class="btn primary big">📷 Escanear</button>
+          <p>Apuntá la cámara al código de barras. Podés escanear varios seguidos.</p>
+        </div>
+        <button id="cam-stop" class="btn stop hidden">Pausar cámara</button>
+      </div>
+      <form id="manual" class="manual">
+        <input id="m-code" inputmode="numeric" placeholder="o escribí el código…" autocomplete="off" />
+        <button class="btn">Buscar</button>
+      </form>
+      <p id="msg" class="msg"></p>
+    </section>
+
+    <section id="list" class="list"></section>
+    <div class="spacer"></div>
+  </main>
+
+  <footer id="total" class="total hidden">
+    <div>
+      <div id="t-count" class="t-count"></div>
+      <div id="t-sum" class="t-sum"></div>
+    </div>
+    <button id="t-clear" class="btn">Vaciar</button>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+  <script type="module" src="/assets/precios/precios.js"></script>
+</body>
+</html>

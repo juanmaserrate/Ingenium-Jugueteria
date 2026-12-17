@@ -62,6 +62,13 @@ export async function productsRoutes(app: FastifyInstance) {
 
   app.get('/products', async () => listProducts());
 
+  // App "Precios" del celular: precio (el mismo del POS) y stock por sucursal de un código escaneado.
+  app.get('/price-check/:code', async (req) => {
+    const { code } = z.object({ code: z.string().min(1).max(64) }).parse(req.params);
+    const { priceCheck } = await import('../services/priceCheck.js');
+    return priceCheck(code);
+  });
+
   // Listado incremental: todo (sin since) o solo lo que cambió desde la última vez.
   app.get('/products/changes', async (req) => {
     const q = z.object({ since: z.coerce.number().optional() }).parse(req.query ?? {});

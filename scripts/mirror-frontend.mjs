@@ -13,7 +13,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEST = path.join(ROOT, 'backend', 'public');
 
 // Qué se espeja: archivos sueltos + carpetas (recursivas).
-const FILES = ['app.html', 'index.html', 'sw.js'];
+const FILES = ['app.html', 'index.html', 'precios.html', 'sw.js'];
 const DIRS = ['src', 'assets'];
 
 let copied = 0;

@@ -1,0 +1,67 @@
+/* App "Ingenium Precios" (celular): consultar precio y stock escaneando códigos. */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  background: #fff8f2; color: #241a0d; -webkit-tap-highlight-color: transparent;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.hidden { display: none !important; }
+.top {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 10px; background: #d82f1e; color: #fff;
+}
+.brand { font-weight: 900; font-size: 18px; letter-spacing: .2px; }
+.brand span { font-weight: 600; opacity: .85; }
+.who { font-size: 12px; text-align: right; }
+.who button { margin-left: 8px; background: rgba(255,255,255,.2); color: #fff; border: 0; border-radius: 8px; padding: 5px 9px; font-weight: 700; }
+.card { background: #fff; border-radius: 14px; margin: 12px; padding: 12px; box-shadow: 0 1px 3px rgba(36,26,13,.08); }
+.login h1 { margin: 4px 0 12px; font-size: 20px; }
+.login label { display: block; font-size: 12px; font-weight: 800; color: #7d6c5c; text-transform: uppercase; margin-bottom: 10px; }
+.login select, .login input, .manual input {
+  display: block; width: 100%; margin-top: 4px; font-size: 17px; padding: 11px 12px; border-radius: 10px;
+  border: 1.5px solid #ead9c8; background: #fff; color: #241a0d; font-weight: 600;
+}
+.err { color: #d82f1e; font-weight: 700; min-height: 1em; }
+.btn { border: 0; border-radius: 10px; padding: 11px 14px; font-weight: 800; font-size: 15px; background: #fff1e6; color: #241a0d; }
+.btn.primary { background: #d82f1e; color: #fff; width: 100%; }
+.btn.big { font-size: 18px; padding: 15px 22px; width: auto; }
+.cam { position: relative; background: #1d140b; border-radius: 12px; overflow: hidden; aspect-ratio: 4 / 3; max-height: 42vh; width: 100%; }
+.cam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.aim { position: absolute; left: 10%; right: 10%; top: 38%; bottom: 38%; border: 3px solid rgba(255,255,255,.85); border-radius: 10px; box-shadow: 0 0 0 999px rgba(0,0,0,.25); pointer-events: none; }
+.aim::after { content: ""; position: absolute; left: 4%; right: 4%; top: 50%; height: 2px; background: #ff4b3a; }
+.cam-off { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #2b1f14; color: #f3e6d8; text-align: center; padding: 16px; }
+.cam-off p { margin: 0; font-size: 13px; opacity: .85; }
+.stop { position: absolute; right: 8px; bottom: 8px; padding: 7px 10px; font-size: 13px; background: rgba(255,255,255,.9); }
+.cam.flash { outline: 4px solid #22a447; outline-offset: -4px; }
+.manual { display: flex; gap: 8px; margin-top: 10px; }
+.manual input { margin-top: 0; flex: 1; }
+.msg { margin: 8px 2px 0; font-size: 14px; font-weight: 700; min-height: 1.2em; }
+.msg.ok { color: #1d7a3a; } .msg.bad { color: #d82f1e; }
+.list { margin: 0 12px; }
+.empty { text-align: center; color: #7d6c5c; font-size: 14px; padding: 18px 8px; }
+.item { display: flex; gap: 10px; background: #fff; border-radius: 14px; padding: 10px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(36,26,13,.08); }
+.item.missing { background: #fff1ef; }
+.item img, .item .noimg { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; flex: none; background: #fff1e6; }
+.item .body { flex: 1; min-width: 0; }
+.item .name { font-weight: 800; font-size: 15px; line-height: 1.2; }
+.item .var { font-size: 12px; color: #7d6c5c; font-weight: 700; }
+.item .code { font-size: 11px; color: #a8978a; }
+.item .price { font-size: 20px; font-weight: 900; margin-top: 4px; }
+.item .stock { font-size: 12px; color: #4f4235; margin-top: 3px; }
+.item .stock b { color: #241a0d; }
+.item .stock .zero { color: #d82f1e; }
+.row { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; gap: 8px; }
+.qty { display: flex; align-items: center; gap: 6px; }
+.qty button { width: 36px; height: 36px; border-radius: 10px; border: 0; background: #fff1e6; font-size: 20px; font-weight: 900; color: #241a0d; }
+.qty span { min-width: 26px; text-align: center; font-weight: 900; font-size: 17px; }
+.sub { font-weight: 900; font-size: 16px; }
+.del { border: 0; background: none; color: #a8978a; font-size: 13px; font-weight: 700; padding: 6px; }
+.choose { margin-top: 6px; font-size: 12px; color: #7d6c5c; }
+.spacer { height: 90px; }
+.total {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: #241a0d; color: #fff;
+}
+.t-count { font-size: 12px; opacity: .8; font-weight: 700; }
+.t-sum { font-size: 26px; font-weight: 900; }
