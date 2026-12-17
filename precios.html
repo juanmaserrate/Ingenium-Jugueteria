@@ -22,12 +22,12 @@
     <div id="who" class="who"></div>
   </header>
 
-  <!-- Ingreso: sucursal, usuario y PIN (los mismos del sistema) -->
+  <!-- Ingreso: sucursal, vendedor (los del POS) y la contraseña de la app -->
   <section id="login" class="card login hidden">
     <h1>Ingresar</h1>
     <label>Sucursal<select id="l-branch"></select></label>
-    <label>Usuario<select id="l-user"></select></label>
-    <label>PIN<input id="l-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="12" /></label>
+    <label>Vendedor<select id="l-user"></select></label>
+    <label>Contraseña<input id="l-pin" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" maxlength="40" /></label>
     <button id="l-go" class="btn primary">Entrar</button>
     <p id="l-err" class="err"></p>
   </section>

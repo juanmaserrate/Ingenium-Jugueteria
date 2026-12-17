@@ -28,6 +28,7 @@ import { metricsRoutes } from './routes/metrics.js';
 import { salesGoalsRoutes } from './routes/salesGoals.js';
 import { settingsRoutes } from './routes/settings.js';
 import { employeesRoutes } from './routes/employees.js';
+import { preciosRoutes } from './routes/precios.js';
 import { transfersRoutes } from './routes/transfers.js';
 import { kvRoutes } from './routes/kv.js';
 import { aiChatRoutes } from './routes/aiChat.js';
@@ -192,6 +193,7 @@ async function main() {
   await app.register(senasRoutes, { prefix: '/api' });
   await app.register(settingsRoutes, { prefix: '/api' });
   await app.register(employeesRoutes, { prefix: '/api' });
+  await app.register(preciosRoutes, { prefix: '/api' });
   await app.register(transfersRoutes, { prefix: '/api' });
   await app.register(kvRoutes, { prefix: '/api' });
   await app.register(aiChatRoutes, { prefix: '/api' });

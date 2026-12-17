@@ -54,6 +54,9 @@ export async function registerJwt(app: FastifyInstance) {
     // golpe. De paso refrescamos role/branchId por si el admin los cambi\u00f3 (aplica ya, sin
     // re-login).
     const p = request.user;
+    // La sesión de la app "Precios" (vendedor, scope 'precios') solo sirve para consultar
+    // precios: acá, en el resto del sistema, no vale.
+    if (!p?.userId || (p as any).scope) throw new UnauthorizedError('Sesi\u00f3n no v\u00e1lida para el sistema');
     const user = await prisma.user.findUnique({
       where: { id: p.userId },
       select: { active: true, tokenVersion: true, role: true, branchId: true },

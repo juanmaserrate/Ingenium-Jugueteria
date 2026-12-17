@@ -42,22 +42,27 @@ async function showLogin(msg = '') {
 }
 async function loadUsers() {
   const b = $('l-branch').value;
-  const users = await (await fetch(`/auth/branches/${encodeURIComponent(b)}/users`)).json();
-  $('l-user').innerHTML = users.map((u) => `<option value="${esc(u.id)}">${esc(`${u.name} ${u.lastname || ''}`.trim())}</option>`).join('');
+  // Vendedores de la sucursal (los mismos que se eligen en el POS).
+  const users = await (await fetch(`/api/precios/sellers?branchId=${encodeURIComponent(b)}`)).json();
+  $('l-user').innerHTML = users.length
+    ? users.map((u) => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')
+    : '<option value="">(no hay vendedores cargados)</option>';
   const last = localStorage.getItem('precios_user');
   if (last && users.some((u) => u.id === last)) $('l-user').value = last;
 }
 async function doLogin() {
   const branchId = $('l-branch').value, userId = $('l-user').value, pin = $('l-pin').value.trim();
-  if (!pin) { $('l-err').textContent = 'Escribí tu PIN'; return; }
+  if (!userId) { $('l-err').textContent = 'Elegí tu nombre'; return; }
+  if (!pin) { $('l-err').textContent = 'Escribí la contraseña'; return; }
   $('l-go').disabled = true; $('l-err').textContent = '';
   try {
-    const res = await fetch('/auth/login-pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branchId, userId, pin }) });
-    if (res.status === 401) throw new Error('PIN incorrecto');
+    const res = await fetch('/api/precios/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branchId, employeeId: userId, password: pin }) });
+    if (res.status === 401) throw new Error('Contraseña incorrecta');
+    if (res.status === 429) throw new Error('Demasiados intentos. Esperá un minuto.');
     if (!res.ok) throw new Error('No se pudo ingresar. Probá de nuevo.');
     const data = await res.json();
     localStorage.setItem(TOKEN_KEY, data.token);
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ name: `${data.user.name} ${data.user.lastname || ''}`.trim() }));
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ name: data.seller.name }));
     localStorage.setItem('precios_branch', branchId); localStorage.setItem('precios_user', userId);
     $('l-pin').value = '';
     showApp();
