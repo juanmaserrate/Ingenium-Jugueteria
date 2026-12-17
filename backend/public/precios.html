@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self'; object-src 'none'; base-uri 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self'; object-src 'none'; base-uri 'self'" />
   <title>Ingenium Precios</title>
   <meta name="theme-color" content="#d82f1e" />
   <link rel="manifest" href="/assets/precios/manifest.webmanifest" />
@@ -42,6 +42,7 @@
           <p>Apuntá la cámara al código de barras. Podés escanear varios seguidos.</p>
         </div>
         <button id="cam-stop" class="btn stop hidden">Pausar cámara</button>
+        <button id="cam-torch" class="btn torch hidden">🔦 Linterna</button>
       </div>
       <form id="manual" class="manual">
         <input id="m-code" inputmode="numeric" placeholder="o escribí el código…" autocomplete="off" />
@@ -62,7 +63,6 @@
     <button id="t-clear" class="btn">Vaciar</button>
   </footer>
 
-  <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
   <script type="module" src="/assets/precios/precios.js"></script>
 </body>
 </html>

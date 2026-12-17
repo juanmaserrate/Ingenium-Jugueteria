@@ -65,3 +65,4 @@ body {
 }
 .t-count { font-size: 12px; opacity: .8; font-weight: 700; }
 .t-sum { font-size: 26px; font-weight: 900; }
+.torch { position: absolute; left: 8px; bottom: 8px; padding: 7px 10px; font-size: 13px; background: rgba(255,255,255,.9); }

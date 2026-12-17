@@ -200,8 +200,34 @@ function beep(ok) {
 }
 
 // ---------- Cámara / lector ----------
-let stream = null, zx = null, loopTimer = null, lastCode = '', lastAt = 0;
+// Motor: el lector nativo del celular si existe (Android/Chrome) y si no ZXing-C++ en
+// WebAssembly (iPhone), servido desde el propio sistema. Se analiza la franja del recuadro
+// (más rápido y más preciso para códigos de barra) y, de vez en cuando, la imagen entera.
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'codabar'];
+let stream = null, detector = null, engine = '', running = false, lastCode = '', lastAt = 0, frameN = 0;
 const video = $('video');
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+async function wasmDetector() {
+  const mod = await import('/assets/precios/vendor/ponyfill.js');
+  mod.prepareZXingModule({
+    overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? '/assets/precios/vendor/zxing_reader.wasm' : prefix + path) },
+    fireImmediately: true,
+  });
+  return new mod.BarcodeDetector({ formats: FORMATS });
+}
+async function getDetector() {
+  if ('BarcodeDetector' in window) {
+    try {
+      const have = await window.BarcodeDetector.getSupportedFormats();
+      const formats = FORMATS.filter((f) => have.includes(f));
+      if (formats.includes('ean_13')) { engine = 'nativo'; return new window.BarcodeDetector({ formats }); }
+    } catch { /* se usa el de respaldo */ }
+  }
+  engine = 'wasm';
+  return wasmDetector();
+}
 
 function onCode(code) {
   const now = Date.now();
@@ -211,60 +237,86 @@ function onCode(code) {
   lookup(code);
 }
 
+// Franja central de la imagen (donde está el recuadro) a un lienzo, para analizarla.
+function grab(full) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  let sx = 0, sy = 0, sw = vw, sh = vh;
+  if (!full) { sw = Math.round(vw * 0.9); sh = Math.round(vh * 0.45); sx = Math.round((vw - sw) / 2); sy = Math.round((vh - sh) / 2); }
+  const scale = Math.min(1, 1280 / sw);
+  canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+async function scanLoop() {
+  while (running) {
+    if (video.readyState >= 2) {
+      frameN++;
+      try {
+        const src = grab(frameN % 4 === 0);
+        const found = src ? await detector.detect(src) : [];
+        const hit = found.find((f) => f.rawValue);
+        if (hit) onCode(String(hit.rawValue).trim());
+      } catch (e) {
+        // Si el lector nativo falla en este celular, se pasa al de respaldo.
+        if (engine === 'nativo') { try { detector = await wasmDetector(); engine = 'wasm'; } catch {} }
+      }
+    }
+    await new Promise((r) => setTimeout(r, engine === 'wasm' ? 60 : 100));
+  }
+}
+
 async function startCamera() {
   unlockAudio();
-  setMsg('');
+  if (running) return;
   if (!navigator.mediaDevices?.getUserMedia) { setMsg('Este navegador no permite usar la cámara. Escribí el código abajo.', 'bad'); return; }
-  const constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+  setMsg('Abriendo la cámara…');
   try {
-    // Lector nativo (Android/Chrome): más rápido. Si no está (iPhone), se usa ZXing.
-    let native = null;
-    if ('BarcodeDetector' in window) {
-      try {
-        const want = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf'];
-        const have = await window.BarcodeDetector.getSupportedFormats();
-        const formats = want.filter((f) => have.includes(f));
-        if (formats.length) native = new window.BarcodeDetector({ formats });
-      } catch { native = null; }
-    }
-    if (native) {
-      stream = await navigator.mediaDevices.getUserMedia(constraints);
-      video.srcObject = stream; await video.play();
-      const tick = async () => {
-        if (!stream) return;
-        try { const found = await native.detect(video); if (found[0]?.rawValue) onCode(found[0].rawValue); } catch {}
-        loopTimer = setTimeout(tick, 120);
-      };
-      tick();
-    } else {
-      if (!window.ZXing) { setMsg('No se pudo cargar el lector. Revisá la conexión.', 'bad'); return; }
-      const hints = new Map();
-      const F = window.ZXing.BarcodeFormat;
-      hints.set(window.ZXing.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF]);
-      hints.set(window.ZXing.DecodeHintType.TRY_HARDER, true);
-      zx = new window.ZXing.BrowserMultiFormatReader(hints, 150);
-      await zx.decodeFromConstraints(constraints, video, (result) => { if (result) onCode(result.getText()); });
-      stream = video.srcObject;
-    }
+    if (!detector) detector = await getDetector();
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
+    });
+    video.setAttribute('playsinline', ''); video.muted = true;
+    video.srcObject = stream; await video.play();
+    // Enfoque automático continuo donde el celular lo permite (los códigos chicos lo necesitan).
+    const track = stream.getVideoTracks()[0];
+    try {
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+      $('cam-torch').classList.toggle('hidden', !caps.torch);
+    } catch {}
     $('cam-off').classList.add('hidden'); $('cam-stop').classList.remove('hidden');
+    setMsg('Poné el código de barras dentro del recuadro, a unos 15 cm.');
+    running = true; frameN = 0;
+    scanLoop();
   } catch (e) {
     stopCamera();
     const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
-    setMsg(denied ? 'No hay permiso para la cámara. Habilitalo en los ajustes del navegador y volvé a tocar Escanear.' : 'No se pudo abrir la cámara.', 'bad');
+    setMsg(denied ? 'No hay permiso para la cámara. Habilitalo en los ajustes del navegador y volvé a tocar Escanear.'
+      : `No se pudo abrir la cámara o el lector (${e?.message || e}). Escribí el código abajo.`, 'bad');
   }
 }
 function stopCamera() {
-  clearTimeout(loopTimer); loopTimer = null;
-  try { zx?.reset(); } catch {}
-  zx = null;
+  running = false;
   if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
   try { video.srcObject = null; } catch {}
-  $('cam-off')?.classList.remove('hidden'); $('cam-stop')?.classList.add('hidden');
+  $('cam-off')?.classList.remove('hidden'); $('cam-stop')?.classList.add('hidden'); $('cam-torch')?.classList.add('hidden');
+  torchOn = false;
+}
+let torchOn = false;
+async function toggleTorch() {
+  const track = stream?.getVideoTracks()[0];
+  if (!track) return;
+  torchOn = !torchOn;
+  try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch { torchOn = false; }
 }
 $('cam-start').onclick = startCamera;
 $('cam-stop').onclick = stopCamera;
+$('cam-torch').onclick = toggleTorch;
 // Al salir de la app (otra pestaña / bloquear el celular) se apaga la cámara.
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
+// El motor del iPhone se prepara apenas abre la app, así la cámara arranca leyendo.
+if (!('BarcodeDetector' in window)) getDetector().then((d) => { detector = d; }).catch(() => {});
 
 // ---------- Arranque ----------
 $('l-branch').addEventListener('change', () => loadUsers().catch(() => {}));
