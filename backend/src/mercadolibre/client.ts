@@ -178,8 +178,12 @@ export class MlClient {
   flexDeliveryRanges(site: string, userId: string, serviceId: string | number) {
     return this.req({ method: 'get', url: `/flex/sites/${site}/users/${userId}/services/${serviceId}/configurations/delivery-ranges/v1`, params: { show_availables: true } });
   }
-  flexZones(site: string, userId: string, serviceId: string | number) {
-    return this.req({ method: 'get', url: `/flex/sites/${site}/users/${userId}/services/${serviceId}/configurations/coverage/zones/v1` });
+  flexZones(site: string, userId: string, serviceId: string | number, showAvailables = false) {
+    return this.req({ method: 'get', url: `/flex/sites/${site}/users/${userId}/services/${serviceId}/configurations/coverage/zones/v1`, ...(showAvailables ? { params: { show_availables: true } } : {}) });
+  }
+  // Deja habilitadas las zonas que se mandan (la lista completa). No toca días ni horarios.
+  flexSetZones(site: string, userId: string, serviceId: string | number, data: any) {
+    return this.req({ method: 'put', url: `/flex/sites/${site}/users/${userId}/services/${serviceId}/configurations/coverage/zones/v1`, data });
   }
   // Cambia días, franja de entrega, corte y cupo de Flex. Manda la configuración completa (los tres días).
   flexSetDeliveryRanges(site: string, userId: string, serviceId: string | number, data: any) {

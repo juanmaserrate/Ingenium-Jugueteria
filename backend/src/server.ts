@@ -38,6 +38,7 @@ import { AppError } from './utils/errors.js';
 import { startSyncWorker } from './sync/worker.js';
 import { runSeed } from './scripts/seed.js';
 import { startMassScheduler } from './mercadolibre/massPublish.js';
+import { startFlexPlanScheduler } from './mercadolibre/flexPlan.js';
 
 async function main() {
   const app = Fastify({
@@ -227,6 +228,8 @@ async function main() {
   startSyncWorker(app.log);
   // Publicación masiva en Mercado Libre programada (arranca sola a la hora fijada)
   startMassScheduler();
+  // Cambios programados de Envíos Flex (zonas / apagar un día a una hora fijada)
+  startFlexPlanScheduler();
   // Miniaturas de Inventario: si muchos productos todavía no tienen la foto buscada, se cargan
   // solas desde Tienda Nube (una vez; después las mantiene el webhook de productos).
   setTimeout(async () => {

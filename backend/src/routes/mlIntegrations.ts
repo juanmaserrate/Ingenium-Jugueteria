@@ -845,6 +845,36 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return { ok: true, before: cur?.delivery_ranges ?? null, after: after?.delivery_ranges ?? null, schedule: flexSchedule(after?.delivery_ranges) };
     });
 
+    // Flex: dejar habilitadas EXACTAMENTE estas zonas de cobertura (no toca días ni horarios).
+    r.post('/integrations/ml/flex/zones', adminOnly, async (req, reply) => {
+      const b = z.object({ zones: z.array(z.string().regex(/^[A-Za-z0-9_]+$/)).min(1).max(60), dryRun: z.boolean().optional() }).parse(req.body ?? {});
+      const { setFlexZones } = await import('../mercadolibre/flexPlan.js');
+      try { return await setFlexZones(b.zones, !!b.dryRun); }
+      catch (err: any) {
+        if (err instanceof ValidationError || !err?.response) throw err;
+        return reply.status(502).send({ error: 'ml_flex_failed', status: err.response.status ?? null, details: err.response.data ?? null });
+      }
+    });
+    // Flex: cambio PROGRAMADO (zonas que tienen que quedar y/o un día a apagar). Lo hace el
+    // servidor a esa hora, aunque no haya nadie con el sistema abierto.
+    r.get('/integrations/ml/flex/plan', adminOnly, async () => {
+      const { getFlexPlan } = await import('../mercadolibre/flexPlan.js');
+      return { plan: await getFlexPlan() };
+    });
+    r.post('/integrations/ml/flex/plan', adminOnly, async (req) => {
+      const b = z.object({
+        at: z.string().datetime({ offset: true }),
+        zones: z.array(z.string().regex(/^[A-Za-z0-9_]+$/)).min(1).max(60).optional(),
+        dayOff: z.enum(['week', 'saturday', 'sunday']).optional(),
+      }).parse(req.body ?? {});
+      const { setFlexPlan } = await import('../mercadolibre/flexPlan.js');
+      return { ok: true, plan: await setFlexPlan(new Date(b.at), { zones: b.zones, dayOff: b.dayOff }) };
+    });
+    r.delete('/integrations/ml/flex/plan', adminOnly, async () => {
+      const { cancelFlexPlan } = await import('../mercadolibre/flexPlan.js');
+      return { ok: true, plan: await cancelFlexPlan() };
+    });
+
     // Flex por publicación: consultar si lo ofrece o activarlo (de a 40). Lo pide el vendedor.
     r.post('/ml-mass/flex-items', adminOnly, async (req) => {
       const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(40), action: z.enum(['status', 'on']) }).parse(req.body ?? {});
