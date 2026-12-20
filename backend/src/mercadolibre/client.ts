@@ -181,6 +181,10 @@ export class MlClient {
   flexZones(site: string, userId: string, serviceId: string | number) {
     return this.req({ method: 'get', url: `/flex/sites/${site}/users/${userId}/services/${serviceId}/configurations/coverage/zones/v1` });
   }
+  // Cambia días, franja de entrega, corte y cupo de Flex. Manda la configuración completa (los tres días).
+  flexSetDeliveryRanges(site: string, userId: string, serviceId: string | number, data: any) {
+    return this.req({ method: 'put', url: `/flex/sites/${site}/users/${userId}/services/${serviceId}/configurations/delivery-ranges/v1`, data });
+  }
 
   // Flex por publicación: ¿lo ofrece? / activarlo (lo decide el vendedor, publicación por publicación).
   flexItem(site: string, itemId: string) { return this.req({ method: 'get', url: `/flex/sites/${site}/items/${itemId}/v2` }); }

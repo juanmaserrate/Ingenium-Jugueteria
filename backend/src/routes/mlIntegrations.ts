@@ -803,6 +803,48 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return { subscribed: services.length > 0, services };
     });
 
+    // Flex: prender o apagar UN día (franja de entrega, corte y cupo). Los otros días y las zonas
+    // no se tocan: se relee la configuración de ML y se manda completa con ese día cambiado.
+    r.post('/integrations/ml/flex/day', adminOnly, async (req, reply) => {
+      const b = z.object({
+        day: z.enum(['week', 'saturday', 'sunday']),
+        off: z.boolean().optional(),
+        from: z.number().int().min(0).max(23).optional(),
+        to: z.number().int().min(1).max(24).optional(),
+        cutoff: z.number().int().min(0).max(23).optional(),
+        capacity: z.number().int().positive().max(5000).optional(),
+        dryRun: z.boolean().optional(),
+      }).parse(req.body ?? {});
+      const { getMlClient } = await import('../mercadolibre/client.js');
+      const ml = await getMlClient();
+      const integ = await prisma.integration.findUnique({ where: { provider: 'mercadolibre' } });
+      if (!ml || !integ?.mlUserId) return reply.status(409).send({ error: 'Mercado Libre no está conectado' });
+      const subs: any = await ml.flexSubscriptions('MLA', integ.mlUserId);
+      const svc = (Array.isArray(subs) ? subs : []).find((s: any) => s?.mode === 'FLEX' && s?.service_id != null);
+      if (!svc) throw new ValidationError('La cuenta no tiene Envíos Flex activo');
+      const cur: any = await ml.flexDeliveryRanges('MLA', integ.mlUserId, svc.service_id);
+      if (cur?.has_extended_range) throw new ValidationError('La cuenta tiene un rango extendido de entrega: Mercado Libre no deja cambiarlo desde acá');
+      const byZone = !!svc?.configuration?.set?.coverage?.capabilities?.cutoff_by_zone;
+      const ranges: Record<string, any[]> = {};
+      for (const d of ['week', 'saturday', 'sunday']) if (Array.isArray(cur?.delivery_ranges?.[d]) && cur.delivery_ranges[d].length) ranges[d] = cur.delivery_ranges[d];
+      if (b.off) delete ranges[b.day];
+      else {
+        if (b.from == null || b.to == null || b.capacity == null) throw new ValidationError('Faltan la franja (desde, hasta) o el cupo');
+        if (b.to <= b.from) throw new ValidationError('La franja termina antes de empezar');
+        if (!byZone && b.cutoff == null) throw new ValidationError('Falta el horario de corte');
+        const r: any = { capacity: b.capacity, from: b.from, to: b.to };
+        if (!byZone) r.cutoff = b.cutoff;
+        ranges[b.day] = [r];
+      }
+      if (!Object.keys(ranges).length) throw new ValidationError('No puede quedar Flex sin ningún día');
+      const body = { delivery_window: cur?.delivery_window ?? 'same_day', delivery_ranges: ranges };
+      if (b.dryRun) return { dryRun: true, serviceId: svc.service_id, before: cur?.delivery_ranges ?? null, send: body, available: cur?.availables ?? null };
+      try { await ml.flexSetDeliveryRanges('MLA', integ.mlUserId, svc.service_id, body); }
+      catch (err: any) { return reply.status(502).send({ error: 'ml_flex_failed', status: err?.response?.status ?? null, details: err?.response?.data ?? err?.message ?? null, sent: body }); }
+      const after: any = await ml.flexDeliveryRanges('MLA', integ.mlUserId, svc.service_id);
+      return { ok: true, before: cur?.delivery_ranges ?? null, after: after?.delivery_ranges ?? null, schedule: flexSchedule(after?.delivery_ranges) };
+    });
+
     // Flex por publicación: consultar si lo ofrece o activarlo (de a 40). Lo pide el vendedor.
     r.post('/ml-mass/flex-items', adminOnly, async (req) => {
       const b = z.object({ itemIds: z.array(z.string().regex(/^MLA\d+$/)).min(1).max(40), action: z.enum(['status', 'on']) }).parse(req.body ?? {});
