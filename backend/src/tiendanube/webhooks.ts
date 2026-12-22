@@ -5,6 +5,8 @@ import { getTnClient } from './client.js';
 import { findOrCreateByEmail } from '../services/customers.js';
 import { annulCancelledWebSale, notifyWebCancel } from '../services/webCancel.js';
 import { randomId } from '../utils/crypto.js';
+import { createCancelReview } from '../services/mlCancelReview.js';
+import { removedUnits } from '../services/mlCancelMath.js';
 
 /**
  * Handlers de webhooks entrantes desde Tienda Nube.
@@ -98,6 +100,8 @@ export async function ingestPaidOrder(order: any) {
   return { ok: true, tnOrderId };
 }
 
+// Orden cancelada. Igual que en Mercado Libre, el stock NO vuelve solo a la venta: la
+// cancelación queda anotada en "Cancelaciones" y el administrador decide si vuelve.
 export async function handleOrderCancelled(event: any) {
   const tnOrderId = String(event.id);
   // Si la orden ya fue asignada a una venta en Ingenium, se anula esa venta (y se avisa)
@@ -112,14 +116,19 @@ export async function handleOrderCancelled(event: any) {
   });
   if (flip.count !== 1) return { skipped: 'already cancelled' };
 
-  // Cancelada antes de asignarse: se libera la reserva → el stock vuelve a publicarse.
+  // Cancelada antes de asignarse: el stock f\u00edsico nunca baj\u00f3. Si estaba apartada del stock
+  // publicado (pendiente), sigue apartada hasta que se decida.
   if (pending.status !== 'assigned') {
+    const wasHeld = pending.status === 'pending' || pending.status === 'assigning';
+    const review = wasHeld ? await createCancelReview({ channel: 'tn', pending }).catch(() => null) : null;
     await repushStockForOrderItems('tn', pending.items);
     if (pending.status === 'pending') {
       const items = ((pending.items as any[]) ?? []).map((i) => i?.productName).filter(Boolean).join(', ');
       await notifyWebCancel({
-        channel: 'tn', orderRef: pending.number || tnOrderId, total: pending.total, items,
-        detail: 'Todav\u00eda no estaba asignada a una sucursal: se sac\u00f3 de pendientes y el stock vuelve a publicarse.',
+        channel: 'tn', orderRef: pending.number || tnOrderId, total: pending.total, items, link: review ? '/cancelaciones' : undefined,
+        detail: review
+          ? 'Todav\u00eda no estaba asignada a una sucursal: se sac\u00f3 de pendientes. Las unidades quedan apartadas: entr\u00e1 a Cancelaciones para decidir si vuelven a la venta.'
+          : 'Todav\u00eda no estaba asignada a una sucursal: se sac\u00f3 de pendientes y el stock vuelve a publicarse.',
       });
     }
   }
@@ -127,8 +136,11 @@ export async function handleOrderCancelled(event: any) {
   // Ya asignada: se ANULA la venta original (no se crea una devoluci\u00f3n con fecha de hoy,
   // que restaba de las ventas del d\u00eda de la cancelaci\u00f3n). Ver services/webCancel.ts.
   if (pending.status === 'assigned' && pending.assignedSaleId) {
-    await annulCancelledWebSale(pending.assignedSaleId, { channel: 'tn', orderRef: pending.number || tnOrderId });
+    await annulCancelledWebSale(pending.assignedSaleId, { channel: 'tn', orderRef: pending.number || tnOrderId, hold: { pending } });
   }
+  // Al cancelar, Tienda Nube puede reponer el producto por su cuenta: se vuelve a mandar el
+  // stock del sistema unos minutos despu\u00e9s, por si su reposici\u00f3n lleg\u00f3 m\u00e1s tarde.
+  for (const ms of [3 * 60_000, 12 * 60_000]) setTimeout(() => { void repushStockForOrderItems('tn', pending.items); }, ms).unref?.();
 
   return { ok: true };
 }
@@ -162,6 +174,22 @@ export async function refreshPendingOrderSnapshot(order: any, { updateRaw = true
   const items = mapTnItems(order);
   const total = parseFloat(order.total ?? '0');
   if (orderSig(pending.items, pending.total) === orderSig(items, total)) return { skipped: 'unchanged' };
+  // Si en Tienda Nube se SACARON productos de la orden (cancelaci\u00f3n parcial), esas unidades
+  // tampoco vuelven solas a la venta: quedan a decidir en "Cancelaciones".
+  const removed = removedUnits(pending.items, items);
+  if (removed.length) {
+    const review = await createCancelReview({
+      channel: 'tn', kind: 'edit', id: `tn-${tnOrderId}-e${Date.now().toString(36)}`,
+      pending: { ...pending, items: removed, total: removed.reduce((s2, r) => s2 + r.qty * r.unitPrice, 0) },
+    }).catch(() => null);
+    if (review) {
+      await notifyWebCancel({
+        channel: 'tn', orderRef: pending.number || tnOrderId, total: review.total, link: '/cancelaciones',
+        items: removed.map((r) => r.productName).filter(Boolean).join(', '), title: 'Se sacaron productos de una venta de Tienda Nube',
+        detail: 'Las unidades que se sacaron quedan apartadas: entr\u00e1 a Cancelaciones para decidir si vuelven a la venta.',
+      });
+    }
+  }
   await prisma.tnOrderPending.update({
     where: { tnOrderId },
     data: {

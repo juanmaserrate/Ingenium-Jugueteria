@@ -47,3 +47,12 @@ test('la cancelación queda resuelta cuando no quedan productos del sistema sin 
   assert.equal(reviewStatus(review(true, [line('l1', 'a', 1), line('l2', null, 1)])), 'pending');
   assert.equal(reviewStatus(review(true, [line('l1', 'a', 1, true), line('l2', null, 1)])), 'done');
 });
+
+test('Tienda Nube: unidades que se sacaron de una orden al editarla', async () => {
+  const { removedUnits } = await import('../src/services/mlCancelMath.js');
+  const before = [{ tnVariantId: '1', qty: 2, unitPrice: 100, productName: 'A' }, { tnVariantId: '2', qty: 1, unitPrice: 50, productName: 'B' }, { tnVariantId: '3', qty: 1, unitPrice: 10, productName: 'C' }];
+  const after = [{ tnVariantId: '1', qty: 1, unitPrice: 100 }, { tnVariantId: '3', qty: 4, unitPrice: 10 }, { tnVariantId: '9', qty: 1, unitPrice: 5 }];
+  assert.deepEqual(removedUnits(before, after).map((r) => [r.tnVariantId, r.qty, r.productName]), [['1', 1, 'A'], ['2', 1, 'B']]);
+  assert.deepEqual(removedUnits(before, before), []);
+  assert.deepEqual(removedUnits(null, after), []);
+});

@@ -1,5 +1,6 @@
-// Módulo Cancelaciones ML (solo administrador).
-// Cuando Mercado Libre cancela una venta, el stock NO vuelve solo: la cancelación aparece acá
+// Módulo Cancelaciones (solo administrador): ventas online canceladas, de Mercado Libre y de
+// Tienda Nube. (El archivo y las rutas se llaman "ml" porque nació solo para Mercado Libre.)
+// Cuando se cancela una venta online, el stock NO vuelve solo: la cancelación aparece acá
 // y se decide, producto por producto, si las unidades vuelven a la venta o no (a veces el
 // producto no está físicamente y se volvía a vender).
 //  - Si ya era una venta del sistema: la venta quedó anulada y el stock de la sucursal sigue
@@ -21,8 +22,8 @@ export async function mount(el) {
   el.innerHTML = `
     <div class="max-w-5xl mx-auto space-y-5">
       <header>
-        <h1 class="text-3xl font-black text-[#241a0d] dark:text-[#fff1e6]">Cancelaciones Mercado Libre</h1>
-        <p class="text-[#7d6c5c] text-sm mt-1">Cuando Mercado Libre cancela una venta, el stock <b>no vuelve solo</b>. Acá decidís, producto por producto, si vuelve a la venta o no.</p>
+        <h1 class="text-3xl font-black text-[#241a0d] dark:text-[#fff1e6]">Cancelaciones</h1>
+        <p class="text-[#7d6c5c] text-sm mt-1">Cuando se cancela una venta de <b>Mercado Libre</b> o de <b>Tienda Nube</b>, el stock <b>no vuelve solo</b>. Acá decidís, producto por producto, si vuelve a la venta o no.</p>
       </header>
       <div class="flex gap-2">
         <button data-tab="pending" class="cm-tab px-4 py-2 rounded-full font-bold text-sm"></button>
@@ -73,15 +74,22 @@ export async function mount(el) {
 
   function card(r) {
     const open = r.status === 'pending';
-    const where = r.assigned
+    const tn = r.channel === 'tn';
+    const chip = tn
+      ? '<span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 align-middle">Tienda Nube</span>'
+      : '<span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-800 align-middle">Mercado Libre</span>';
+    const edited = r.kind === 'edit';
+    const where = edited
+      ? `En Tienda Nube <b>se sacaron estos productos</b> de la orden (la orden sigue en Ventas Web con el resto).${open ? ' Las unidades están <b>apartadas</b> (no se ofrecen online) hasta que decidas.' : ''}`
+      : r.assigned
       ? `Era la <b>venta #${esc(r.saleNumber)}</b> de <b>${esc(branchName(r.branchId))}</b> (ya quedó anulada).${open ? ` El stock de ${esc(branchName(r.branchId))} <b>sigue descontado</b> hasta que decidas.` : ''}`
       : `Todavía <b>no estaba asignada</b> a una sucursal: el stock de los locales nunca bajó.${open ? ' Las unidades están <b>apartadas</b> (no se ofrecen en Mercado Libre ni en Tienda Nube) hasta que decidas.' : ''}`;
     return `
       <div class="bg-white dark:bg-[#1d140b] rounded-2xl shadow-sm border border-[#fff1e6] dark:border-[#2a2018] p-5 space-y-3">
         <header class="flex items-start justify-between gap-3">
           <div>
-            <p class="font-bold text-lg">Orden ML #${esc(r.number ?? r.mlOrderId)}</p>
-            <p class="text-sm text-[#7d6c5c]">${esc(r.customerName)} · cancelada el ${when(r.cancelledAt)}</p>
+            <p class="font-bold text-lg">Orden #${esc(r.number ?? r.mlOrderId)} ${chip}</p>
+            <p class="text-sm text-[#7d6c5c]">${esc(r.customerName)} · ${edited ? 'modificada' : 'cancelada'} el ${when(r.cancelledAt)}</p>
           </div>
           <p class="text-xl font-black whitespace-nowrap">${money(r.total)}</p>
         </header>

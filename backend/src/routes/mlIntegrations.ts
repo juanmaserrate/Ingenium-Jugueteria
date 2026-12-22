@@ -1015,7 +1015,8 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return { ok: true, dismissed: upd.count, ordersFrom: now.toISOString() };
     });
 
-    // --- Cancelaciones de Mercado Libre a decidir (el stock no vuelve solo) ---
+    // --- Cancelaciones de ventas online a decidir: Mercado Libre y Tienda Nube (el stock no
+    // vuelve solo). Las rutas se llaman "ml-cancels" porque nacieron solo para Mercado Libre. ---
     r.get('/ml-cancels', adminOnly, async (req) => {
       const { listCancelReviews } = await import('../services/mlCancelReview.js');
       return listCancelReviews((req.query as any).status === 'done' ? 'done' : 'pending');

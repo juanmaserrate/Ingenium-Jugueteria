@@ -1,7 +1,7 @@
-// Cancelaciones de Mercado Libre "a decidir": cuentas puras (sin base), para poder probarlas.
-// Ver services/mlCancelReview.ts.
+// Cancelaciones de ventas online (Mercado Libre y Tienda Nube) "a decidir": cuentas puras
+// (sin base), para poder probarlas. Ver services/mlCancelReview.ts.
 //
-// Cuando Mercado Libre cancela una venta, el sistema NO repone el stock solo: deja un registro
+// Cuando se cancela una venta online, el sistema NO repone el stock solo: deja un registro
 // por orden y el administrador decide, producto por producto, si las unidades vuelven a la
 // venta o no (a veces el producto no está físicamente: se rompió, no volvió, nunca estuvo).
 
@@ -28,8 +28,10 @@ export type CancelLine = {
 };
 
 export type CancelReview = {
-  id: string;                // = mlOrderId
-  mlOrderId: string;
+  id: string;                // ML: id de la orden · TN: "tn-<id de la orden>" (+ "-e…" si es una edición)
+  channel?: 'ml' | 'tn';     // sin dato = Mercado Libre (registros anteriores)
+  kind?: 'cancel' | 'edit';  // edit = en Tienda Nube se sacaron productos de una orden pendiente
+  mlOrderId: string;         // id de la orden en su canal (el nombre quedó de cuando era solo ML)
   number: string | null;
   customerName: string;
   total: number;
@@ -97,4 +99,25 @@ export function planDecision(review: CancelReview, lineId: string, input: { rest
     return { line, restoreQty, discardQty, move: { variantId: line.variantId, branchId, delta: -discardQty } };
   }
   return { line, restoreQty, discardQty, move: null };
+}
+
+// Unidades que estaban en la orden y ya no están (por variante de Tienda Nube): lo que
+// se sacó de una orden pendiente al editarla.
+export function removedUnits(before: unknown, after: unknown): Array<{ tnProductId?: string; tnVariantId: string; qty: number; unitPrice: number; productName: string | null; variantName: string | null }> {
+  const sum = (arr: unknown) => {
+    const m = new Map<string, number>();
+    for (const x of (Array.isArray(arr) ? arr : []) as any[]) {
+      const k = String(x?.tnVariantId ?? ''); if (!k) continue;
+      m.set(k, (m.get(k) ?? 0) + Math.max(0, Math.round(Number(x?.qty) || 0)));
+    }
+    return m;
+  };
+  const now = sum(after); const out: ReturnType<typeof removedUnits> = []; const seen = new Set<string>();
+  const was = sum(before);
+  for (const x of (Array.isArray(before) ? before : []) as any[]) {
+    const k = String(x?.tnVariantId ?? ''); if (!k || seen.has(k)) continue; seen.add(k);
+    const gone = (was.get(k) ?? 0) - (now.get(k) ?? 0);
+    if (gone > 0) out.push({ tnProductId: x?.tnProductId, tnVariantId: k, qty: gone, unitPrice: Number(x?.unitPrice) || 0, productName: x?.productName ?? null, variantName: x?.variantName ?? null });
+  }
+  return out;
 }

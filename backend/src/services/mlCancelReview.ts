@@ -7,24 +7,35 @@ import { planDecision, reviewStatus, lineIsOpen, type CancelReview, type CancelL
 import { loadReviews, loadReview, saveReview, invalidateHeld } from './mlCancelStore.js';
 
 // =========================================================
-// CANCELACIONES DE MERCADO LIBRE A DECIDIR
-// Antes, cuando Mercado Libre cancelaba una venta, el stock volvía solo a la venta y a veces
+// CANCELACIONES DE VENTAS ONLINE A DECIDIR (Mercado Libre y Tienda Nube)
+// Antes, cuando se cancelaba una venta online, el stock volvía solo a la venta y a veces
 // se revendía algo que no estaba físicamente. Ahora la cancelación NO repone nada: queda
-// anotada acá y el administrador decide producto por producto (módulo "Cancelaciones ML").
+// anotada acá y el administrador decide producto por producto (módulo "Cancelaciones").
+// (Los nombres "ml" de archivos, colección y rutas quedaron de cuando era solo Mercado Libre.)
 //  - Si la orden ya era una venta del sistema: la venta se anula igual (no cuenta en las
 //    ventas del día) pero el stock de la sucursal queda descontado hasta que se decida.
 //  - Si todavía no estaba asignada: el stock físico nunca bajó; las unidades quedan
 //    APARTADAS del stock publicado (ML y Tienda Nube) hasta que se decida.
 // =========================================================
 
-type PendingRow = { mlOrderId: string; number: string | null; customerName: string; total: number; items: unknown; rawPayload?: unknown };
+type PendingRow = { mlOrderId?: string; tnOrderId?: string; number: string | null; customerName: string; total: number; items: unknown; rawPayload?: unknown };
 type SaleRow = { id: string; number: number; branchId: string; items: Array<{ variantId: string; productNameSnap: string; variantNameSnap: string | null; qty: number; unitPrice: number }> };
 
 const cleanVariant = (name: string | null | undefined, manyVariants: boolean) => (manyVariants && name && name !== 'default' ? name : null);
+const VARIANT_SELECT = { name: true, code: true, barcode: true, product: { select: { name: true, code: true, _count: { select: { variants: true } } } } } as const;
 
-/** Anota la cancelación para decidir. Devuelve null si no hay ningún producto del sistema en la orden. */
-export async function createCancelReview(input: { pending: PendingRow; sale?: SaleRow | null }): Promise<CancelReview | null> {
+/**
+ * Anota la cancelación para decidir. Devuelve null si no hay ningún producto del sistema.
+ * - channel: 'ml' (por defecto) o 'tn'.
+ * - sale: si la orden ya era una venta del sistema (las líneas salen de la venta).
+ * - id / kind 'edit': para una edición de Tienda Nube que sacó productos de una orden pendiente
+ *   (pending.items trae SOLO lo que se sacó).
+ */
+export async function createCancelReview(input: { channel?: 'ml' | 'tn'; pending: PendingRow; sale?: SaleRow | null; id?: string; kind?: 'cancel' | 'edit' }): Promise<CancelReview | null> {
   const { pending, sale } = input;
+  const channel = input.channel ?? 'ml';
+  const orderId = String((channel === 'tn' ? pending.tnOrderId : pending.mlOrderId) ?? '');
+  if (!orderId) return null;
   let lines: CancelLine[] = [];
 
   if (sale) {
@@ -42,12 +53,27 @@ export async function createCancelReview(input: { pending: PendingRow; sale?: Sa
         qty: it.qty, unitPrice: it.unitPrice, decision: null,
       };
     });
+  } else if (channel === 'tn') {
+    const items = (Array.isArray(pending.items) ? pending.items : []) as any[];
+    const ids = [...new Set(items.map((i) => String(i?.tnVariantId ?? '')).filter(Boolean))];
+    const maps = ids.length ? await prisma.variantTnMapping.findMany({ where: { tnVariantId: { in: ids } }, select: { tnVariantId: true, variantId: true, variant: { select: VARIANT_SELECT } } }) : [];
+    lines = items.map((it, i) => {
+      const hit = maps.find((m) => m.tnVariantId === String(it?.tnVariantId ?? ''));
+      const title = [it?.productName, it?.variantName].filter(Boolean).join(' – ') || null;
+      return {
+        id: `l${i + 1}`, variantId: hit?.variantId ?? null,
+        name: hit?.variant.product.name ?? String(it?.productName ?? 'Producto'),
+        variant: hit ? cleanVariant(hit.variant.name, hit.variant.product._count.variants > 1) : (it?.variantName ? String(it.variantName) : null),
+        code: hit ? (hit.variant.barcode || hit.variant.code || hit.variant.product.code || null) : null,
+        title, qty: Math.max(0, Math.round(Number(it?.qty) || 0)), unitPrice: Number(it?.unitPrice) || 0, decision: null,
+      };
+    });
   } else {
     const items = (Array.isArray(pending.items) ? pending.items : []) as any[];
     const itemIds = [...new Set(items.map((i) => String(i?.mlItemId ?? '')).filter(Boolean))];
     const maps = itemIds.length ? await prisma.variantMeliMapping.findMany({
       where: { mlItemId: { in: itemIds } },
-      select: { mlItemId: true, mlVariationId: true, variantId: true, variant: { select: { name: true, code: true, barcode: true, product: { select: { name: true, code: true, _count: { select: { variants: true } } } } } } },
+      select: { mlItemId: true, mlVariationId: true, variantId: true, variant: { select: VARIANT_SELECT } },
     }) : [];
     lines = items.map((it, i) => {
       const list = maps.filter((m) => m.mlItemId === String(it?.mlItemId ?? ''));
@@ -66,10 +92,13 @@ export async function createCancelReview(input: { pending: PendingRow; sale?: Sa
   lines = lines.filter((l) => l.qty > 0);
   if (!lines.some((l) => l.variantId)) return null;
 
+  const raw = pending.rawPayload as any;
   const review: CancelReview = {
-    id: pending.mlOrderId, mlOrderId: pending.mlOrderId, number: pending.number ?? null,
+    id: input.id ?? (channel === 'tn' ? `tn-${orderId}` : orderId),
+    channel, kind: input.kind ?? 'cancel',
+    mlOrderId: orderId, number: pending.number ?? null,
     customerName: pending.customerName, total: pending.total,
-    orderDate: ((pending.rawPayload as any)?.date_created as string | undefined) ?? null,
+    orderDate: ((channel === 'tn' ? raw?.created_at : raw?.date_created) as string | undefined) ?? null,
     cancelledAt: new Date().toISOString(),
     assigned: !!sale, branchId: sale?.branchId ?? null, saleId: sale?.id ?? null, saleNumber: sale?.number ?? null,
     status: 'pending', lines,
@@ -119,7 +148,7 @@ export async function decideCancelLine(reviewId: string, lineId: string, input: 
       if (!branch) throw new ValidationError('Sucursal inexistente');
     }
     const who = user.userId ? await prisma.user.findUnique({ where: { id: user.userId }, select: { name: true, lastname: true } }).catch(() => null) : null;
-    const ref = `orden ML #${review.number ?? review.mlOrderId}`;
+    const ref = `orden ${review.channel === 'tn' ? 'Tienda Nube' : 'ML'} #${review.number ?? review.mlOrderId}`;
 
     let applied = 0;
     await prisma.$transaction(async (tx) => {

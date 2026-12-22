@@ -22,8 +22,8 @@ const CHANNEL_LABEL: Record<Channel, string> = { ml: 'Mercado Libre', tn: 'Tiend
 const money = (n: number) => `$${Math.round(Number(n) || 0).toLocaleString('es-AR')}`;
 const dayAR = (d: Date) => new Date(d.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10).split('-').reverse().slice(0, 2).join('/');
 
-// hold: (solo Mercado Libre) la venta se anula pero el stock NO vuelve solo; queda anotada
-// en "Cancelaciones ML" para que el administrador decida si vuelve.
+// hold: la venta se anula pero el stock NO vuelve solo; queda anotada en "Cancelaciones"
+// para que el administrador decida si vuelve.
 export async function annulCancelledWebSale(saleId: string, info: { channel: Channel; orderRef: string; hold?: { pending: any } }) {
   const sale = await prisma.sale.findUnique({ where: { id: saleId }, include: { branch: true, items: true } });
   if (!sale || sale.status !== 'confirmed') return { skipped: 'sale not confirmed' };
@@ -57,13 +57,13 @@ export async function annulCancelledWebSale(saleId: string, info: { channel: Cha
   if (info.hold) {
     // Primero se anota la cancelación (si después falla la anulación, se borra): así nunca
     // queda una venta anulada sin stock repuesto y sin nada que decidir.
-    const review = await createCancelReview({ pending: info.hold.pending, sale });
+    const review = await createCancelReview({ channel: info.channel, pending: info.hold.pending, sale });
     if (review) {
       try { await cancelSale(sale.id, { reason, restock: false }); }
       catch (e) { await deleteReview(review.id).catch(() => {}); throw e; }
       await notifyWebCancel({
-        channel: info.channel, orderRef: info.orderRef, total: sale.total, items, branchId: sale.branchId, link: '/cancelaciones-ml',
-        detail: `Se anuló la venta #${sale.number} de ${sale.branch?.name ?? sale.branchId} (${dayAR(sale.datetime)}). El stock NO volvió solo: entrá a Cancelaciones ML para decidir si vuelve.`,
+        channel: info.channel, orderRef: info.orderRef, total: sale.total, items, branchId: sale.branchId, link: '/cancelaciones',
+        detail: `Se anuló la venta #${sale.number} de ${sale.branch?.name ?? sale.branchId} (${dayAR(sale.datetime)}). El stock NO volvió solo: entrá a Cancelaciones para decidir si vuelve.`,
       });
       return { ok: true, annulled: sale.id, review: review.id };
     }
@@ -79,9 +79,9 @@ export async function annulCancelledWebSale(saleId: string, info: { channel: Cha
 
 // Aviso al usuario. Best-effort: nunca frena el webhook.
 export async function notifyWebCancel(n: {
-  channel: Channel; orderRef: string; total: number; items?: string; branchId?: string | null; detail: string; link?: string;
+  channel: Channel; orderRef: string; total: number; items?: string; branchId?: string | null; detail: string; link?: string; title?: string;
 }) {
-  const title = `Venta de ${CHANNEL_LABEL[n.channel]} cancelada`;
+  const title = n.title ?? `Venta de ${CHANNEL_LABEL[n.channel]} cancelada`;
   const body = `Orden #${n.orderRef} · ${money(n.total)}${n.items ? ` · ${n.items}` : ''}. ${n.detail}`;
   try {
     // Misma forma que las notificaciones de la campana (src/core/notifications.js).

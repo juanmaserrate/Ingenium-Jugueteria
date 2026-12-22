@@ -11,11 +11,11 @@ let webPendingCount = 0;
 let mlPendingCount = 0;
 // Preguntas de Mercado Libre sin responder (badge en "Preguntas Mercado Libre").
 let mlQuestionsCount = 0;
-// Ventas de Mercado Libre canceladas esperando que el administrador decida si vuelven al stock.
+// Ventas online canceladas (ML y Tienda Nube) esperando que el administrador decida si vuelven al stock.
 let mlCancelCount = 0;
 
 function badgeFor(item, active) {
-  const count = item.path === '/ventas-web' ? webPendingCount : item.path === '/ventas-ml' ? mlPendingCount : item.path === '/preguntas-ml' ? mlQuestionsCount : item.path === '/cancelaciones-ml' ? mlCancelCount : 0;
+  const count = item.path === '/ventas-web' ? webPendingCount : item.path === '/ventas-ml' ? mlPendingCount : item.path === '/preguntas-ml' ? mlQuestionsCount : item.path === '/cancelaciones' ? mlCancelCount : 0;
   if (count <= 0) return '';
   const n = count > 99 ? '99+' : count;
   const cls = active
@@ -30,6 +30,7 @@ const NAV = [
   { path: '/pos',          label: 'POS',              icon: 'point_of_sale' },
   { path: '/ventas',       label: 'Ventas',           icon: 'receipt_long' },
   { path: '/returns',      label: 'Devoluciones',     icon: 'assignment_return' },
+  { path: '/cancelaciones', label: 'Cancelaciones',   icon: 'remove_shopping_cart', admin: true },
   { path: '/cash',         label: 'Caja',             icon: 'account_balance_wallet' },
   { path: '/asistente',    label: 'Asistente IA',     icon: 'smart_toy' },
 
@@ -47,7 +48,6 @@ const NAV = [
   { section: 'Mercado Libre' },
   { path: '/ventas-ml',           label: 'Ventas Mercado Libre', icon: 'local_mall' },
   { path: '/preguntas-ml',        label: 'Preguntas Mercado Libre', icon: 'forum' },
-  { path: '/cancelaciones-ml',    label: 'Cancelaciones ML',  icon: 'remove_shopping_cart', admin: true },
   { path: '/mercadolibre',        label: 'Mercado Libre',     icon: 'storefront', admin: true },
 
   { section: 'Comercial' },
@@ -205,7 +205,7 @@ export function mountSidebar(el, { onLogout }) {
   pollQuestions();
   setInterval(pollQuestions, 60_000);
 
-  // Cancelaciones de Mercado Libre a decidir (solo el administrador las ve y las resuelve).
+  // Cancelaciones de ventas online a decidir (solo el administrador las ve y las resuelve).
   if (isAdmin()) {
     let prevC = null;
     const pollCancels = async () => {
@@ -213,7 +213,7 @@ export function mountSidebar(el, { onLogout }) {
         const { count } = await api('/api/ml-cancels/count');
         if (typeof count !== 'number') return;
         if (prevC !== null && count > prevC) {
-          toast(`Mercado Libre canceló una venta: decidí si vuelve al stock (${count} a decidir)`, 'warn');
+          toast(`Se canceló una venta online: decidí si vuelve al stock (${count} a decidir)`, 'warn');
         }
         prevC = count;
         if (count !== mlCancelCount) { mlCancelCount = count; render(); }

@@ -132,6 +132,57 @@ assert.equal(await countPendingCancelReviews(), 0);
 assert.equal(await computeMlStockForVariant(vid), 3);
 console.log('7 ok: una descartada no genera decisión');
 
+// ---------- Tienda Nube: mismo circuito ----------
+const { handleOrderCancelled, refreshPendingOrderSnapshot } = await import('../src/tiendanube/webhooks.js');
+await prisma.tnOrderPending.deleteMany({ where: { tnOrderId: { startsWith: 'T' } } });
+await prisma.variantTnMapping.upsert({ where: { variantId: vid }, update: {}, create: { variantId: vid, tnProductId: 'TNP1', tnVariantId: 'TNV1' } });
+const tnItems = (q: number) => [{ tnProductId: 'TNP1', tnVariantId: 'TNV1', qty: q, unitPrice: 1000, productName: 'Nombre en TN', variantName: null }];
+const tnOrder = async (id: string, status: string, q: number, saleId?: string) => prisma.tnOrderPending.create({
+  data: {
+    tnOrderId: id, number: `9${id.slice(1)}`, customerName: 'Cliente TN', items: tnItems(q) as any, total: 1000 * q, paymentStatus: 'paid',
+    rawPayload: { created_at: new Date().toISOString() } as any, status, assignedBranchId: saleId ? L : null, assignedSaleId: saleId ?? null, receivedAt: new Date(),
+  },
+});
+
+// 8) TN, ya era venta: se anula sin reponer y queda a decidir.
+await setStock(3, 2);
+const s8 = await sell(1);
+await tnOrder('T20', 'assigned', 1, s8.id);
+await handleOrderCancelled({ id: 'T20' });
+assert.equal((await prisma.sale.findUnique({ where: { id: s8.id } }))!.status, 'cancelled');
+assert.equal(await qty(vid, L), 2, 'TN: el stock NO volvió solo');
+const r8 = await review('tn-T20');
+assert.equal(r8.channel, 'tn'); assert.equal(r8.assigned, true); assert.equal(r8.number, '920');
+await decideCancelLine('tn-T20', 'l1', { restoreQty: 1 }, {});
+assert.equal(await qty(vid, L), 3, 'TN: volvió al decidir');
+console.log('8 ok: Tienda Nube, venta anulada sin reponer');
+
+// 9) TN sin asignar: sigue apartada hasta decidir.
+await tnOrder('T21', 'pending', 2);
+assert.equal(await computeTnStockForVariant(vid), 3, 'pendiente: apartadas 2');
+await handleOrderCancelled({ id: 'T21' });
+assert.equal(await computeTnStockForVariant(vid), 3, 'cancelada sin decidir: sigue apartada');
+assert.equal(await computeMlStockForVariant(vid), 3, 'también en ML');
+assert.equal((await review('tn-T21')).lines[0].name, 'Producto prueba cancelación');
+await decideCancelLine('tn-T21', 'l1', { restoreQty: 1, branchId: B }, {});
+assert.equal(await qty(vid, B), 1, 'la que no está se descuenta de Banfield');
+assert.equal(await computeTnStockForVariant(vid), 4, 'la otra vuelve a la venta');
+console.log('9 ok: Tienda Nube sin asignar, apartada hasta decidir');
+
+// 10) TN: se saca 1 unidad de una orden pendiente (edición) → esa unidad queda a decidir.
+await setStock(3, 2);
+await tnOrder('T22', 'pending', 2);
+assert.equal(await computeTnStockForVariant(vid), 3);
+await refreshPendingOrderSnapshot({ id: 'T22', number: 922, total: '1000', products: [{ product_id: 'TNP1', variant_id: 'TNV1', quantity: 1, price: '1000', name: 'Nombre en TN' }] }, { updateRaw: false });
+assert.equal(await computeTnStockForVariant(vid), 3, 'la unidad sacada sigue apartada (1 pendiente + 1 a decidir)');
+const edits = (await listCancelReviews('pending')).filter((r) => r.kind === 'edit');
+assert.equal(edits.length, 1); assert.equal(edits[0].lines[0].qty, 1); assert.equal(edits[0].assigned, false);
+await decideCancelLine(edits[0].id, 'l1', { restoreQty: 1 }, {});
+assert.equal(await computeTnStockForVariant(vid), 4, 'liberada: queda solo la pendiente');
+assert.deepEqual(await refreshPendingOrderSnapshot({ id: 'T22', number: 922, total: '1000', products: [{ product_id: 'TNP1', variant_id: 'TNV1', quantity: 1, price: '1000', name: 'Nombre en TN' }] }, { updateRaw: false }), { skipped: 'unchanged' });
+assert.equal(await countPendingCancelReviews(), 0);
+console.log('10 ok: Tienda Nube, productos sacados de una orden pendiente');
+
 // Cada decisión re-publica el stock.
 const queued = await prisma.syncQueue.count({ where: { operation: 'push_stock', payload: { equals: { variantId: vid } as any } } });
 assert.ok(queued > 0, 'se encoló el envío de stock');

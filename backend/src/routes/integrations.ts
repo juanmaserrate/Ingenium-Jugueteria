@@ -16,7 +16,7 @@ import { requireRole } from '../auth/jwt.js';
 import { confirmSale } from '../services/sales.js';
 import { enqueueSync } from '../sync/queue.js';
 import { getTnClient } from '../tiendanube/client.js';
-import { ingestPaidOrder, refreshPendingOrderSnapshot } from '../tiendanube/webhooks.js';
+import { ingestPaidOrder, refreshPendingOrderSnapshot, handleOrderCancelled } from '../tiendanube/webhooks.js';
 import { linkByBarcode, dumpTnCatalog, searchTnCatalog, linkManual, linkManualVariants, unlinkProduct, relinkProduct, findCodeMismatches, alignTnBarcode, enqueueAlignAllBarcodes } from '../tiendanube/link.js';
 
 // Una orden de TN deja de necesitar asignación cuando ya está cancelada/cerrada o
@@ -522,8 +522,13 @@ export async function integrationsRoutes(app: FastifyInstance) {
             continue;
           }
           if (done) {
-            const newStatus = curStatus === 'cancelled' ? 'cancelled' : 'fulfilled';
-            await prisma.tnOrderPending.update({ where: { id: o.id }, data: { status: newStatus } }).catch(() => {});
+            if (curStatus === 'cancelled') {
+              // Cancelada en TN y se perdió el aviso: mismo circuito que el webhook (queda a
+              // decidir en "Cancelaciones" si las unidades vuelven a la venta).
+              await handleOrderCancelled({ id: o.tnOrderId }).catch(() => {});
+            } else {
+              await prisma.tnOrderPending.update({ where: { id: o.id }, data: { status: 'fulfilled' } }).catch(() => {});
+            }
           } else {
             visible.push(o);
           }
