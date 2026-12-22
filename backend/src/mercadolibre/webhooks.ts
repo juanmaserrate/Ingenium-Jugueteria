@@ -7,6 +7,7 @@ import { annulCancelledWebSale, notifyWebCancel } from '../services/webCancel.js
 import { randomId } from '../utils/crypto.js';
 import { invalidateQuestionsCount } from './questions.js';
 import { normalizeOrderItems } from './orderItems.js';
+import { createCancelReview } from '../services/mlCancelReview.js';
 
 // Procesa una notificación de Mercado Libre. Las notificaciones son "finas": traen un
 // resource (ej. "/orders/123") y hay que ir a buscar el detalle con nuestro token. La
@@ -109,8 +110,9 @@ export async function ingestPaidMlOrder(order: any) {
   return { ok: true, mlOrderId };
 }
 
-// Orden cancelada: si ya era venta en Ingenium, se anula esa venta (restock + re-push a
-// todos los canales vía el fan-out de enqueueSync) y se avisa. Guarda atómica anti-doble.
+// Orden cancelada. El stock NO vuelve solo a la venta: la cancelación queda anotada en
+// "Cancelaciones ML" y el administrador decide si las unidades vuelven (a veces el producto no
+// está físicamente). Si ya era venta en Ingenium, la venta se anula igual. Guarda atómica anti-doble.
 export async function handleMlOrderCancelled(order: any) {
   const mlOrderId = String(order.id);
   const pending = await prisma.mlOrderPending.findUnique({ where: { mlOrderId } });
@@ -122,22 +124,31 @@ export async function handleMlOrderCancelled(order: any) {
   });
   if (flip.count !== 1) return { skipped: 'already cancelled' };
 
-  // Cancelada antes de asignarse: se libera la reserva → el stock vuelve a publicarse.
+  // Cancelada antes de asignarse: el stock físico nunca bajó. Si estaba apartada del stock
+  // publicado (pendiente), sigue apartada hasta que se decida; si no (descartada), no hay nada.
   if (pending.status !== 'assigned') {
+    const wasHeld = pending.status === 'pending' || pending.status === 'assigning';
+    const review = wasHeld ? await createCancelReview({ pending }).catch(() => null) : null;
     await repushStockForOrderItems('ml', pending.items);
     if (pending.status === 'pending') {
       const items = ((pending.items as any[]) ?? []).map((i) => i?.title).filter(Boolean).join(', ');
       await notifyWebCancel({
-        channel: 'ml', orderRef: mlOrderId, total: pending.total, items,
-        detail: 'Todavía no estaba asignada a una sucursal: se sacó de pendientes y el stock vuelve a publicarse.',
+        channel: 'ml', orderRef: mlOrderId, total: pending.total, items, link: review ? '/cancelaciones-ml' : undefined,
+        detail: review
+          ? 'Todavía no estaba asignada a una sucursal: se sacó de pendientes. Las unidades quedan apartadas: entrá a Cancelaciones ML para decidir si vuelven a la venta.'
+          : 'Todavía no estaba asignada a una sucursal: se sacó de pendientes y el stock vuelve a publicarse.',
       });
     }
   }
 
-  // Ya asignada: se ANULA la venta original (no se crea una devolución con fecha de hoy).
+  // Ya asignada: se ANULA la venta original (no se crea una devolución con fecha de hoy),
+  // sin reponer el stock: queda a decidir.
   if (pending.status === 'assigned' && pending.assignedSaleId) {
-    await annulCancelledWebSale(pending.assignedSaleId, { channel: 'ml', orderRef: mlOrderId });
+    await annulCancelledWebSale(pending.assignedSaleId, { channel: 'ml', orderRef: mlOrderId, hold: { pending } });
   }
+  // Mercado Libre repone por su cuenta la publicación al cancelar: se vuelve a mandar el stock
+  // del sistema unos minutos después, por si su reposición llegó más tarde que el primer envío.
+  for (const ms of [3 * 60_000, 12 * 60_000]) setTimeout(() => { void repushStockForOrderItems('ml', pending.items); }, ms).unref?.();
   return { ok: true };
 }
 

@@ -11,7 +11,7 @@ export async function kvRoutes(app: FastifyInstance) {
   // son de cada usuario): no se leen ni se escriben por este almacen generico.
   app.addHook('preHandler', async (req) => {
     const collection = String((req.params as any)?.collection ?? '');
-    if (collection.startsWith('ai_')) throw new AppError(403, 'Coleccion reservada', 'FORBIDDEN');
+    if (collection.startsWith('ai_') || collection === 'ml_cancel_reviews') throw new AppError(403, 'Coleccion reservada', 'FORBIDDEN');
   });
 
   app.get('/kv/:collection', async (req) => {

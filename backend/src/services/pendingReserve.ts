@@ -1,5 +1,6 @@
 import { prisma } from '../db.js';
 import { sumPendingForVariant, type MlPendingItem, type TnPendingItem } from './pendingMath.js';
+import { heldCancelQtyForVariant } from './mlCancelStore.js';
 
 // =========================================================
 // RESERVA DE VENTAS ONLINE PENDIENTES
@@ -27,11 +28,14 @@ const windowStart = () => {
 // Unidades de la variante comprometidas en ventas online todavía sin asignar.
 export async function pendingWebQtyForVariant(variantId: string): Promise<number> {
   try {
+    // Ventas de Mercado Libre canceladas antes de asignarse y todavía SIN DECIDIR si vuelven al
+    // stock: siguen apartadas (ver services/mlCancelReview.ts).
+    const held = await heldCancelQtyForVariant(variantId).catch(() => 0);
     const [mlMap, tnMap] = await Promise.all([
       prisma.variantMeliMapping.findUnique({ where: { variantId } }).catch(() => null),
       prisma.variantTnMapping.findUnique({ where: { variantId } }).catch(() => null),
     ]);
-    if (!mlMap && !tnMap) return 0;
+    if (!mlMap && !tnMap) return held;
 
     const since = windowStart();
     const [mlOrders, tnOrders, siblings] = await Promise.all([
@@ -46,7 +50,7 @@ export async function pendingWebQtyForVariant(variantId: string): Promise<number
         : Promise.resolve([]),
     ]);
 
-    return sumPendingForVariant({
+    return held + sumPendingForVariant({
       ml: mlMap
         ? {
             mlItemId: mlMap.mlItemId,

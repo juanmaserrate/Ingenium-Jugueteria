@@ -1015,6 +1015,23 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return { ok: true, dismissed: upd.count, ordersFrom: now.toISOString() };
     });
 
+    // --- Cancelaciones de Mercado Libre a decidir (el stock no vuelve solo) ---
+    r.get('/ml-cancels', adminOnly, async (req) => {
+      const { listCancelReviews } = await import('../services/mlCancelReview.js');
+      return listCancelReviews((req.query as any).status === 'done' ? 'done' : 'pending');
+    });
+    r.get('/ml-cancels/count', adminOnly, async () => {
+      const { countPendingCancelReviews } = await import('../services/mlCancelReview.js');
+      return { count: await countPendingCancelReviews() };
+    });
+    r.post('/ml-cancels/:id/decide', adminOnly, async (req) => {
+      const { id } = req.params as { id: string };
+      const b = z.object({ lineId: z.string().max(20), restoreQty: z.number().int().min(0).max(100000), branchId: z.string().max(60).nullable().optional() }).parse(req.body ?? {});
+      const { decideCancelLine } = await import('../services/mlCancelReview.js');
+      const r2 = await decideCancelLine(id, b.lineId, { restoreQty: b.restoreQty, branchId: b.branchId }, { userId: (req as any).user?.userId });
+      return { ok: true, applied: r2.applied, open: r2.open, status: r2.review.status };
+    });
+
     r.get('/ml-orders/pending-count', async () => {
       maybeReconcileMl(); // respaldo: el poll del menú también recupera webhooks perdidos
       const count = await prisma.mlOrderPending.count({ where: { status: 'pending' } });

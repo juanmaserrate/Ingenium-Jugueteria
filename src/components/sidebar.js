@@ -11,9 +11,11 @@ let webPendingCount = 0;
 let mlPendingCount = 0;
 // Preguntas de Mercado Libre sin responder (badge en "Preguntas Mercado Libre").
 let mlQuestionsCount = 0;
+// Ventas de Mercado Libre canceladas esperando que el administrador decida si vuelven al stock.
+let mlCancelCount = 0;
 
 function badgeFor(item, active) {
-  const count = item.path === '/ventas-web' ? webPendingCount : item.path === '/ventas-ml' ? mlPendingCount : item.path === '/preguntas-ml' ? mlQuestionsCount : 0;
+  const count = item.path === '/ventas-web' ? webPendingCount : item.path === '/ventas-ml' ? mlPendingCount : item.path === '/preguntas-ml' ? mlQuestionsCount : item.path === '/cancelaciones-ml' ? mlCancelCount : 0;
   if (count <= 0) return '';
   const n = count > 99 ? '99+' : count;
   const cls = active
@@ -45,6 +47,7 @@ const NAV = [
   { section: 'Mercado Libre' },
   { path: '/ventas-ml',           label: 'Ventas Mercado Libre', icon: 'local_mall' },
   { path: '/preguntas-ml',        label: 'Preguntas Mercado Libre', icon: 'forum' },
+  { path: '/cancelaciones-ml',    label: 'Cancelaciones ML',  icon: 'remove_shopping_cart', admin: true },
   { path: '/mercadolibre',        label: 'Mercado Libre',     icon: 'storefront', admin: true },
 
   { section: 'Comercial' },
@@ -201,4 +204,24 @@ export function mountSidebar(el, { onLogout }) {
   };
   pollQuestions();
   setInterval(pollQuestions, 60_000);
+
+  // Cancelaciones de Mercado Libre a decidir (solo el administrador las ve y las resuelve).
+  if (isAdmin()) {
+    let prevC = null;
+    const pollCancels = async () => {
+      try {
+        const { count } = await api('/api/ml-cancels/count');
+        if (typeof count !== 'number') return;
+        if (prevC !== null && count > prevC) {
+          toast(`Mercado Libre canceló una venta: decidí si vuelve al stock (${count} a decidir)`, 'warn');
+        }
+        prevC = count;
+        if (count !== mlCancelCount) { mlCancelCount = count; render(); }
+      } catch { /* sin conexión / sin ML: no molestar */ }
+    };
+    pollCancels();
+    setInterval(pollCancels, 60_000);
+    // Al resolver una en la pantalla, el número del menú se actualiza enseguida.
+    window.addEventListener('ml-cancels-changed', pollCancels);
+  }
 }

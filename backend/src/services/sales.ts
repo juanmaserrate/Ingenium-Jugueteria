@@ -327,10 +327,13 @@ export async function confirmSale(input: SaleInput, opts: { userId?: string; all
 
 export async function cancelSale(
   id: string,
-  opts: { userId?: string; reason?: string; returnToTn?: boolean } = {},
+  opts: { userId?: string; reason?: string; returnToTn?: boolean; restock?: boolean } = {},
 ) {
   const sale = await getSale(id);
   if (sale.status !== 'confirmed') throw new ValidationError('Solo se pueden cancelar ventas confirmadas');
+  // restock === false: se anula la venta pero el stock NO vuelve a la sucursal (cancelación de
+  // Mercado Libre que queda a decidir en "Cancelaciones ML", ver services/mlCancelReview.ts).
+  const restock = opts.restock !== false;
   // Por defecto se devuelven los productos a Tienda Nube (se re-empuja el stock
   // restaurado). Si returnToTn === false, el stock local se restaura igual pero
   // NO se sincroniza a TN (el operador decidió no reponer online).
@@ -343,7 +346,7 @@ export async function cancelSale(
     const guard = await tx.sale.updateMany({ where: { id, status: 'confirmed' }, data: { status: 'cancelled' } });
     if (guard.count !== 1) throw new ValidationError('La venta ya fue cancelada');
     // Restore stock
-    for (const it of sale.items) {
+    for (const it of restock ? sale.items : []) {
       await adjustStock(it.variantId, sale.branchId, it.qty, {
         skipTnSync: true,
         tx,
