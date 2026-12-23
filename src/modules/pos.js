@@ -532,9 +532,9 @@ function renderSide(root, totals) {
       </div>
 
       <div>
-        <div class="text-xs font-bold text-[#7d6c5c] uppercase mb-1">Vendedor <span class="text-[#d82f1e]">*</span></div>
+        <div class="text-xs font-bold text-[#7d6c5c] uppercase mb-1">Vendedor ${sellerOptional() ? '<span class="normal-case font-semibold">(opcional)</span>' : '<span class="text-[#d82f1e]">*</span>'}</div>
         <select id="pos-seller" class="ing-input w-full">
-          <option value="">— Elegí el vendedor —</option>
+          <option value="">${sellerOptional() ? '— Sin vendedor —' : '— Elegí el vendedor —'}</option>
           ${state.employees.map(e => `<option value="${e.id}" ${sale.seller_id===e.id?'selected':''}>${e.name} ${e.lastname||''}</option>`).join('')}
         </select>
       </div>
@@ -604,7 +604,7 @@ function renderSide(root, totals) {
   `;
 
   wireCustomerBox(root, side, sale, totals);
-  side.querySelector('#pos-seller').addEventListener('change', (ev) => { sale.seller_id = ev.target.value || null; ev.target.classList.toggle('!border-[#d82f1e]', !sale.seller_id); persistDraft(); });
+  side.querySelector('#pos-seller').addEventListener('change', (ev) => { sale.seller_id = ev.target.value || null; ev.target.classList.toggle('!border-[#d82f1e]', !sale.seller_id && !sellerOptional()); persistDraft(); });
   ['dpct', 'dfix', 'spct', 'sfix'].forEach(k => {
     const map = { dpct: 'discount_global_pct', dfix: 'discount_global_fixed', spct: 'surcharge_global_pct', sfix: 'surcharge_global_fixed' };
     side.querySelector(`#pos-${k}`).addEventListener('change', (ev) => { sale[map[k]] = Math.max(0, Number(ev.target.value) || 0); persistDraft(); renderCart(root); });
@@ -688,7 +688,12 @@ function senaRefundMethod(sale) {
 // Vendedor OBLIGATORIO en el POS (pedido del dueño 2026-11-28: 68 ventas de noviembre quedaron
 // sin vendedor y no entran en el ranking). Las ventas web / Mercado Libre no pasan por acá.
 // Si la sucursal no tiene vendedores cargados no se bloquea (no habría a quién elegir).
+// PAUSA de fiestas (pedido del dueño 2026-12-23): el 23 y 24 de diciembre de 2026 el vendedor
+// es opcional para cobrar más rápido. Desde el 25/12 a las 00:00 vuelve a ser obligatorio solo.
+const SELLER_OPTIONAL_UNTIL = new Date('2026-12-25T00:00:00-03:00').getTime();
+const sellerOptional = () => Date.now() < SELLER_OPTIONAL_UNTIL;
 function sellerMissing(root, sale) {
+  if (sellerOptional()) return false;
   const emps = state.employees || [];
   if (!emps.length || emps.some(e => e.id === sale.seller_id)) return false;
   toast('Elegí el vendedor antes de cobrar la venta', 'warn');
