@@ -152,6 +152,8 @@ export class MlClient {
   // --- Órdenes ---
   getOrder(orderId: string) { return this.req({ method: 'get', url: `/orders/${orderId}` }); }
   searchOrders(params: Record<string, any>) { return this.req({ method: 'get', url: '/orders/search', params }); }
+  // Lo que Mercado Libre cobra/paga por el envío de una orden (senders = lo que paga el vendedor).
+  getShipmentCosts(shipmentId: string | number) { return this.req({ method: 'get', url: `/shipments/${shipmentId}/costs` }); }
 
   // --- Preguntas de compradores (pre-venta) ---
   searchQuestions(params: Record<string, any>) { return this.req({ method: 'get', url: '/questions/search', params }); }

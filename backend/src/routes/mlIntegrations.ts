@@ -1034,6 +1034,47 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       return { ok: true, applied: r2.applied, open: r2.open, status: r2.review.status };
     });
 
+    // Costos REALES de ventas de Mercado Libre ya registradas (solo lee): comisión que figura
+    // hoy en la orden (sale_fee por unidad × cantidad) y lo que el vendedor pagó de envío.
+    // Hasta 30 órdenes por pedido (2 consultas a ML por orden).
+    r.post('/ml-orders/costs', adminOnly, async (req) => {
+      const b = z.object({ mlOrderIds: z.array(z.string().regex(/^\d+$/)).min(1).max(30) }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const ml = await requireMlClient();
+      const out: any[] = [];
+      let i = 0;
+      const worker = async () => {
+        while (i < b.mlOrderIds.length) {
+          const id = b.mlOrderIds[i++];
+          try {
+            const o: any = await ml.getOrder(id);
+            const items = (o?.order_items ?? []).map((oi: any) => ({
+              qty: Number(oi?.quantity) || 0, unitPrice: Number(oi?.unit_price) || 0, saleFee: Number(oi?.sale_fee) || 0,
+              listingType: oi?.listing_type_id ?? null,
+            }));
+            const pays = (o?.payments ?? []).filter((p: any) => p?.status === 'approved');
+            const row: any = {
+              mlOrderId: id, status: o?.status ?? null, total: Number(o?.total_amount) || 0, paid: Number(o?.paid_amount) || 0,
+              items, saleFee: round2(items.reduce((s: number, x: any) => s + x.saleFee * x.qty, 0)),
+              installments: pays[0]?.installments ?? null, paymentType: pays[0]?.payment_type ?? null,
+              shippingId: o?.shipping?.id ?? null, shipSeller: null, shipBuyer: null, logistic: null,
+              tags: Array.isArray(o?.tags) ? o.tags.slice(0, 10) : [],
+            };
+            if (row.shippingId) {
+              try {
+                const c: any = await ml.getShipmentCosts(row.shippingId);
+                row.shipSeller = round2((c?.senders ?? []).reduce((s: number, x: any) => s + (Number(x?.cost) || 0), 0));
+                row.shipBuyer = Number(c?.receiver?.cost) || 0;
+              } catch (e: any) { row.shipError = String(e?.response?.status ?? e?.message ?? 'error'); }
+            }
+            out.push(row);
+          } catch (e: any) { out.push({ mlOrderId: id, error: String(e?.response?.status ?? e?.message ?? 'error') }); }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      return out;
+    });
+
     r.get('/ml-orders/pending-count', async () => {
       maybeReconcileMl(); // respaldo: el poll del menú también recupera webhooks perdidos
       const count = await prisma.mlOrderPending.count({ where: { status: 'pending' } });

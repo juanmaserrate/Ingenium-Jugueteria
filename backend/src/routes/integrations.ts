@@ -471,6 +471,32 @@ export async function integrationsRoutes(app: FastifyInstance) {
     // --- TN Orders Pending ---
     // Conteo liviano de pendientes (para el badge del sidebar). Dispara el respaldo
     // throttled para captar las que se perdieron por webhook, aun desde otras pantallas.
+    // Datos de cobro y envío de las ventas de Tienda Nube ya registradas (solo lee, sale de la
+    // copia guardada de cada orden): medio de pago, cuotas, y envío a cargo de la tienda.
+    r.get('/tn-orders/costs', adminOnly, async (req) => {
+      const q = z.object({ from: z.string(), to: z.string() }).parse(req.query ?? {});
+      const rows = await prisma.tnOrderPending.findMany({
+        where: { status: 'assigned', assignedAt: { gte: new Date(q.from), lt: new Date(q.to) } },
+        select: { tnOrderId: true, number: true, total: true, assignedBranchId: true, assignedSaleId: true, assignedAt: true, rawPayload: true },
+        take: 2000,
+      });
+      const num = (v: any) => (v == null || v === '' ? null : Number(v));
+      return rows.map(({ rawPayload, ...o }, i) => {
+        const r0: any = rawPayload ?? {};
+        return {
+          ...o,
+          gateway: r0.gateway ?? null, gatewayName: r0.gateway_name ?? null,
+          payMethod: r0.payment_details?.method ?? null, card: r0.payment_details?.credit_card_company ?? null,
+          installments: num(r0.payment_details?.installments),
+          subtotal: num(r0.subtotal), discount: num(r0.discount), discountCoupon: num(r0.discount_coupon), discountGateway: num(r0.discount_gateway),
+          shippingCustomer: num(r0.shipping_cost_customer), shippingOwner: num(r0.shipping_cost_owner),
+          shippingOption: r0.shipping_option ?? null, shippingKind: r0.shipping ?? null,
+          createdAt: r0.created_at ?? null,
+          keys: i === 0 ? Object.keys(r0).slice(0, 120) : undefined,
+        };
+      });
+    });
+
     r.get('/tn-orders/pending-count', async () => {
       maybeReconcile();
       const count = await prisma.tnOrderPending.count({ where: { status: 'pending' } });
