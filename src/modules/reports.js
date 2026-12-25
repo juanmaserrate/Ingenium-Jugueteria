@@ -633,6 +633,8 @@ async function repProfit(f = {}) {
       Comision: round2(pays.reduce((n, p) => n + pctAmt(p, 'commissionPct'), 0)),
       Financiero: round2(pays.reduce((n, p) => n + pctAmt(p, 'financingPct'), 0)),
       Plataforma: round2(pays.reduce((n, p) => n + pctAmt(p, 'platformPct'), 0)),
+      // Envío a cargo de la tienda (hoy: Mercado Libre). Ya está incluido en CostoPagos.
+      Envio: round2(pays.reduce((n, p) => n + (Number(p.costMeta?.shippingAmount) || 0), 0)),
       CostoPagos: costoPagos, Ganancia: ganancia, MargenPct: ingreso ? round2((ganancia / ingreso) * 100) : 0,
     });
     for (const p of pays) {

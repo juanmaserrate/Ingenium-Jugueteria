@@ -85,7 +85,9 @@ export async function buildCostMetaForPromo(idOrPromoId: string, amount: number,
 // Mantiene el shape de cost_meta que consume el reporte de ganancia (reports.js repProfit).
 export async function buildCostMetaForMl(order: any, amount: number, datetime: Date) {
   const items = order?.order_items ?? [];
-  const saleFee = round2(items.reduce((s: number, oi: any) => s + (Number(oi?.sale_fee) || 0), 0));
+  // sale_fee viene POR UNIDAD: se multiplica por la cantidad. (Este es el respaldo con la copia
+  // guardada de la orden; el dato fresco se lee en mercadolibre/saleCosts.ts.)
+  const saleFee = round2(items.reduce((s: number, oi: any) => s + (Number(oi?.sale_fee) || 0) * (Number(oi?.quantity) || 1), 0));
   const costPct = amount > 0 ? round2((saleFee / amount) * 100) : 0;
   // Acreditación: ML suele liberar el dinero según su calendario (post-entrega). Sin un dato
   // confiable en la orden, dejamos creditDate = fecha de la venta (se puede refinar luego).

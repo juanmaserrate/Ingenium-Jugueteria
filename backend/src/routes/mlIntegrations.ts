@@ -1040,35 +1040,34 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
     r.post('/ml-orders/costs', adminOnly, async (req) => {
       const b = z.object({ mlOrderIds: z.array(z.string().regex(/^\d+$/)).min(1).max(30) }).parse(req.body ?? {});
       const { requireMlClient } = await import('../mercadolibre/client.js');
+      const { fetchMlOrderCosts } = await import('../mercadolibre/saleCosts.js');
       const ml = await requireMlClient();
       const out: any[] = [];
       let i = 0;
       const worker = async () => {
         while (i < b.mlOrderIds.length) {
           const id = b.mlOrderIds[i++];
-          try {
-            const o: any = await ml.getOrder(id);
-            const items = (o?.order_items ?? []).map((oi: any) => ({
-              qty: Number(oi?.quantity) || 0, unitPrice: Number(oi?.unit_price) || 0, saleFee: Number(oi?.sale_fee) || 0,
-              listingType: oi?.listing_type_id ?? null,
-            }));
-            const pays = (o?.payments ?? []).filter((p: any) => p?.status === 'approved');
-            const row: any = {
-              mlOrderId: id, status: o?.status ?? null, total: Number(o?.total_amount) || 0, paid: Number(o?.paid_amount) || 0,
-              items, saleFee: round2(items.reduce((s: number, x: any) => s + x.saleFee * x.qty, 0)),
-              installments: pays[0]?.installments ?? null, paymentType: pays[0]?.payment_type ?? null,
-              shippingId: o?.shipping?.id ?? null, shipSeller: null, shipBuyer: null, logistic: null,
-              tags: Array.isArray(o?.tags) ? o.tags.slice(0, 10) : [],
-            };
-            if (row.shippingId) {
-              try {
-                const c: any = await ml.getShipmentCosts(row.shippingId);
-                row.shipSeller = round2((c?.senders ?? []).reduce((s: number, x: any) => s + (Number(x?.cost) || 0), 0));
-                row.shipBuyer = Number(c?.receiver?.cost) || 0;
-              } catch (e: any) { row.shipError = String(e?.response?.status ?? e?.message ?? 'error'); }
-            }
-            out.push(row);
-          } catch (e: any) { out.push({ mlOrderId: id, error: String(e?.response?.status ?? e?.message ?? 'error') }); }
+          try { const c = await fetchMlOrderCosts(ml, id); out.push({ ...c, saleFee: c.commission }); }
+          catch (e: any) { out.push({ mlOrderId: id, error: String(e?.response?.status ?? e?.message ?? 'error') }); }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      return out;
+    });
+    // Corrige el costo guardado en ventas de Mercado Libre ya registradas: lo relee de ML
+    // (comisión + envío a cargo) y lo deja en el pago de la venta. No toca stock, caja ni total.
+    r.post('/ml-orders/refresh-costs', adminOnly, async (req) => {
+      const b = z.object({ mlOrderIds: z.array(z.string().regex(/^\d+$/)).min(1).max(30) }).parse(req.body ?? {});
+      const { requireMlClient } = await import('../mercadolibre/client.js');
+      const { refreshMlSaleCost } = await import('../mercadolibre/saleCosts.js');
+      const ml = await requireMlClient();
+      const out: any[] = [];
+      let i = 0;
+      const worker = async () => {
+        while (i < b.mlOrderIds.length) {
+          const id = b.mlOrderIds[i++];
+          try { out.push(await refreshMlSaleCost(id, ml)); }
+          catch (e: any) { out.push({ mlOrderId: id, error: String(e?.response?.status ?? e?.message ?? 'error') }); }
         }
       };
       await Promise.all([worker(), worker(), worker()]);
@@ -1130,9 +1129,11 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       const claim = await prisma.mlOrderPending.updateMany({ where: { id, status: 'pending' }, data: { status: 'assigning' } });
       if (claim.count !== 1) throw new ValidationError('La orden ya fue asignada o está en proceso');
 
-      // Costo real de Mercado Pago (sale_fee de la orden), congelado en el pago.
-      let mlCostMeta: any = null;
-      try { mlCostMeta = await buildCostMetaForMl(pending.rawPayload as any, saleAmount, new Date()); } catch { mlCostMeta = null; }
+      // Costo real de Mercado Libre (comisión + envío a cargo), leído AHORA de ML y guardado en
+      // el pago. Si ML no responde, respaldo con la copia de la orden (solo comisión).
+      const { mlCostMetaForOrder, scheduleMlCostRefresh } = await import('../mercadolibre/saleCosts.js');
+      let mlCostMeta: any = await mlCostMetaForOrder(pending.mlOrderId, saleAmount, new Date());
+      if (!mlCostMeta) { try { mlCostMeta = await buildCostMetaForMl(pending.rawPayload as any, saleAmount, new Date()); } catch { mlCostMeta = null; } }
 
       let sale;
       try {
@@ -1161,6 +1162,8 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
         const { repushStockForOrderItems } = await import('../services/pendingReserve.js');
         await repushStockForOrderItems('ml', pending.items);
       } catch { /* best-effort */ }
+      // Un día después se relee el costo, por si la comisión o el envío llegaron más tarde.
+      await scheduleMlCostRefresh(pending.mlOrderId).catch(() => {});
       return { ok: true, saleId: sale.id };
     });
   });

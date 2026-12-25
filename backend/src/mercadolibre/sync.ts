@@ -20,6 +20,12 @@ export const mlSyncHandlers = {
     await prisma.variantMeliMapping.update({ where: { variantId: payload.variantId }, data: { lastPushAt: new Date() } });
     return { itemId: mapping.mlItemId, variationId: mapping.mlVariationId ?? null, qty };
   },
+  // Relee de Mercado Libre la comisión y el envío reales de una venta ya registrada
+  // (se programa un día después de asignarla, ver mercadolibre/saleCosts.ts).
+  ml_refresh_sale_cost: async (payload: { mlOrderId: string }) => {
+    const { refreshMlSaleCost } = await import('./saleCosts.js');
+    return refreshMlSaleCost(String(payload.mlOrderId));
+  },
 };
 
 export type MlSyncOperation = keyof typeof mlSyncHandlers;
