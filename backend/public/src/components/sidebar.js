@@ -213,7 +213,7 @@ export function mountSidebar(el, { onLogout }) {
         const { count } = await api('/api/ml-cancels/count');
         if (typeof count !== 'number') return;
         if (prevC !== null && count > prevC) {
-          toast(`Se canceló una venta online: decidí si vuelve al stock (${count} a decidir)`, 'warn');
+          toast(`Se canceló una venta online: cuando el producto vuelva, marcalo en Cancelaciones (${count} esperando)`, 'warn');
         }
         prevC = count;
         if (count !== mlCancelCount) { mlCancelCount = count; render(); }

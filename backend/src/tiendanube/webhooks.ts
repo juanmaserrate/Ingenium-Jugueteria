@@ -127,7 +127,7 @@ export async function handleOrderCancelled(event: any) {
       await notifyWebCancel({
         channel: 'tn', orderRef: pending.number || tnOrderId, total: pending.total, items, link: review ? '/cancelaciones' : undefined,
         detail: review
-          ? 'Todav\u00eda no estaba asignada a una sucursal: se sac\u00f3 de pendientes. Las unidades quedan apartadas: entr\u00e1 a Cancelaciones para decidir si vuelven a la venta.'
+          ? 'Todav\u00eda no estaba asignada a una sucursal: se sac\u00f3 de pendientes. Las unidades quedan apartadas hasta que marques en Cancelaciones que el producto volvi\u00f3.'
           : 'Todav\u00eda no estaba asignada a una sucursal: se sac\u00f3 de pendientes y el stock vuelve a publicarse.',
       });
     }
@@ -186,7 +186,7 @@ export async function refreshPendingOrderSnapshot(order: any, { updateRaw = true
       await notifyWebCancel({
         channel: 'tn', orderRef: pending.number || tnOrderId, total: review.total, link: '/cancelaciones',
         items: removed.map((r) => r.productName).filter(Boolean).join(', '), title: 'Se sacaron productos de una venta de Tienda Nube',
-        detail: 'Las unidades que se sacaron quedan apartadas: entr\u00e1 a Cancelaciones para decidir si vuelven a la venta.',
+        detail: 'Las unidades que se sacaron quedan apartadas hasta que marques en Cancelaciones que volvieron al stock.',
       });
     }
   }

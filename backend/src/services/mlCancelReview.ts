@@ -10,7 +10,8 @@ import { loadReviews, loadReview, saveReview, invalidateHeld } from './mlCancelS
 // CANCELACIONES DE VENTAS ONLINE A DECIDIR (Mercado Libre y Tienda Nube)
 // Antes, cuando se cancelaba una venta online, el stock volvía solo a la venta y a veces
 // se revendía algo que no estaba físicamente. Ahora la cancelación NO repone nada: queda
-// anotada acá y el administrador decide producto por producto (módulo "Cancelaciones").
+// anotada acá y el administrador marca producto por producto cuándo VOLVIÓ (módulo
+// "Cancelaciones"). No hay "no volvió": lo que no se marca sigue descontado / apartado.
 // (Los nombres "ml" de archivos, colección y rutas quedaron de cuando era solo Mercado Libre.)
 //  - Si la orden ya era una venta del sistema: la venta se anula igual (no cuenta en las
 //    ventas del día) pero el stock de la sucursal queda descontado hasta que se decida.
@@ -134,14 +135,14 @@ function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Decide un producto de una cancelación: cuántas unidades vuelven al stock y cuántas no. */
-export async function decideCancelLine(reviewId: string, lineId: string, input: { restoreQty: number; branchId?: string | null }, user: { userId?: string | null }) {
+/** Marca que un producto de una cancelación VOLVIÓ al stock (todas las unidades o algunas). */
+export async function decideCancelLine(reviewId: string, lineId: string, input: { restoreQty: number }, user: { userId?: string | null }) {
   return withLock(reviewId, async () => {
     const review = await loadReview(reviewId);
     if (!review) throw new ValidationError('Cancelación no encontrada');
     let plan;
     try { plan = planDecision(review, lineId, input); } catch (e: any) { throw new ValidationError(e.message); }
-    const { line, restoreQty, discardQty, move } = plan;
+    const { line, restoreQty, remaining, move } = plan;
 
     if (move) {
       const branch = await prisma.branch.findUnique({ where: { id: move.branchId }, select: { id: true } });
@@ -149,23 +150,22 @@ export async function decideCancelLine(reviewId: string, lineId: string, input: 
     }
     const who = user.userId ? await prisma.user.findUnique({ where: { id: user.userId }, select: { name: true, lastname: true } }).catch(() => null) : null;
     const ref = `orden ${review.channel === 'tn' ? 'Tienda Nube' : 'ML'} #${review.number ?? review.mlOrderId}`;
+    const applied = move?.delta ?? 0;
 
-    let applied = 0;
     await prisma.$transaction(async (tx) => {
-      if (move) {
-        let delta = move.delta;
-        if (delta < 0) {
-          // "No está": se descuenta, pero sin dejar el stock en negativo (si ya figura en 0 no hay nada que sacar).
-          const cur = await tx.stock.findUnique({ where: { id: `${move.variantId}|${move.branchId}` } });
-          delta = -Math.min(-delta, Math.max(0, cur?.qty ?? 0)) || 0; // || 0: evita el "-0"
-        }
-        if (delta !== 0) await adjustStock(move.variantId, move.branchId, delta, { tx, reason: `Cancelación ${ref}` });
-        applied = delta;
-      }
-      line.decision = {
-        restoreQty, discardQty, branchId: move?.branchId ?? null, at: new Date().toISOString(),
+      if (move) await adjustStock(move.variantId, move.branchId, move.delta, { tx, reason: `Cancelación ${ref}: volvió al stock` });
+      const decision = {
+        restoreQty, discardQty: 0, branchId: move?.branchId ?? null, at: new Date().toISOString(),
         userId: user.userId ?? null, userName: who ? `${who.name} ${who.lastname || ''}`.trim() : null, applied,
       };
+      if (remaining > 0) {
+        // Volvieron algunas: quedan anotadas aparte y el resto sigue esperando en la misma línea.
+        const n = review.lines.filter((l) => l.id.startsWith(`${line.id}-r`)).length + 1;
+        review.lines.push({ ...line, id: `${line.id}-r${n}`, qty: restoreQty, decision });
+        line.qty = remaining;
+      } else {
+        line.decision = decision;
+      }
       review.status = reviewStatus(review);
       await saveReview(review, tx);
     });
@@ -173,7 +173,7 @@ export async function decideCancelLine(reviewId: string, lineId: string, input: 
     invalidateHeld(); // ya confirmado en la base: lo apartado se recalcula
     await logAudit({
       userId: user.userId ?? undefined, action: AUDIT_ACTIONS.STOCK_ADJUSTED, entity: 'ml_cancel_review', entityId: review.id,
-      description: `Cancelación ${ref} · ${line.name}: vuelven ${restoreQty}, no vuelven ${discardQty}${applied ? ` (stock ${applied > 0 ? '+' : ''}${applied} en ${move!.branchId})` : ''}`,
+      description: `Cancelación ${ref} · ${line.name}: volvieron ${restoreQty}${remaining ? ` (faltan ${remaining})` : ''}${applied ? ` (stock +${applied} en ${move!.branchId})` : ''}`,
     });
     // Se re-publica siempre: cambió el stock físico y/o se liberó lo apartado.
     await enqueueSync('push_stock', { variantId: line.variantId! });

@@ -135,7 +135,7 @@ export async function handleMlOrderCancelled(order: any) {
       await notifyWebCancel({
         channel: 'ml', orderRef: mlOrderId, total: pending.total, items, link: review ? '/cancelaciones' : undefined,
         detail: review
-          ? 'Todavía no estaba asignada a una sucursal: se sacó de pendientes. Las unidades quedan apartadas: entrá a Cancelaciones para decidir si vuelven a la venta.'
+          ? 'Todavía no estaba asignada a una sucursal: se sacó de pendientes. Las unidades quedan apartadas hasta que marques en Cancelaciones que el producto volvió.'
           : 'Todavía no estaba asignada a una sucursal: se sacó de pendientes y el stock vuelve a publicarse.',
       });
     }

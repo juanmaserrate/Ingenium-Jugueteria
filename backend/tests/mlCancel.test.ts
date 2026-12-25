@@ -21,24 +21,24 @@ test('apartado: solo órdenes sin asignar y líneas sin decidir', () => {
   assert.deepEqual([...held], [['a', 3]]);
 });
 
-test('ya era venta: lo que vuelve se suma a la sucursal de la venta; lo que no vuelve no mueve nada', () => {
+test('ya era venta: lo que volvió se suma a la sucursal de la venta; si vuelven menos, el resto queda esperando', () => {
   const r = review(true, [line('l1', 'a', 3)]);
-  assert.deepEqual(planDecision(r, 'l1', { restoreQty: 2 }).move, { variantId: 'a', branchId: 'br_lomas', delta: 2 });
-  const p = planDecision(r, 'l1', { restoreQty: 0 });
-  assert.equal(p.move, null); assert.equal(p.discardQty, 3);
+  const p = planDecision(r, 'l1', { restoreQty: 2 });
+  assert.deepEqual(p.move, { variantId: 'a', branchId: 'br_lomas', delta: 2 });
+  assert.equal(p.remaining, 1);
+  assert.equal(planDecision(r, 'l1', { restoreQty: 3 }).remaining, 0);
 });
 
-test('sin asignar: lo que vuelve no mueve nada; lo que no está se descuenta de la sucursal elegida', () => {
+test('sin asignar: marcar que volvió no mueve stock (solo libera lo apartado)', () => {
   const r = review(false, [line('l1', 'a', 2)]);
   assert.equal(planDecision(r, 'l1', { restoreQty: 2 }).move, null);
-  assert.deepEqual(planDecision(r, 'l1', { restoreQty: 0, branchId: 'br_banfield' }).move, { variantId: 'a', branchId: 'br_banfield', delta: -2 });
-  assert.throws(() => planDecision(r, 'l1', { restoreQty: 1 }), /sucursal/);
 });
 
-test('no se decide dos veces, ni más de lo que había, ni un producto sin vincular', () => {
+test('solo se marca lo que volvió: no hay "no volvió", ni dos veces, ni de más, ni sin vincular', () => {
   const r = review(true, [line('l1', 'a', 1, true), line('l2', 'b', 1), line('l3', null, 1)]);
-  assert.throws(() => planDecision(r, 'l1', { restoreQty: 1 }), /ya se decidió/);
-  assert.throws(() => planDecision(r, 'l2', { restoreQty: 2 }), /entre 0 y 1/);
+  assert.throws(() => planDecision(r, 'l2', { restoreQty: 0 }), /entre 1 y 1/);
+  assert.throws(() => planDecision(r, 'l1', { restoreQty: 1 }), /ya se marcó/);
+  assert.throws(() => planDecision(r, 'l2', { restoreQty: 2 }), /entre 1 y 1/);
   assert.throws(() => planDecision(r, 'l3', { restoreQty: 1 }), /vinculado/);
   assert.throws(() => planDecision(r, 'zz', { restoreQty: 1 }), /no encontrado/);
 });

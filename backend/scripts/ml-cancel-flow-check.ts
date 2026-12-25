@@ -61,36 +61,49 @@ assert.deepEqual(r1.lines[0].stock, { [L]: 2, [B]: 2 });
 assert.deepEqual(await handleMlOrderCancelled({ id: 'T1' }), { skipped: 'already cancelled' }, 'la segunda notificación no hace nada');
 console.log('1 ok: venta anulada, stock sin reponer, cancelación a decidir');
 
-// 2) Decido que SÍ volvió: se suma a la sucursal de la venta, una sola vez.
+// 2) Marco que volvió: se suma a la sucursal de la venta, una sola vez.
 const d1 = await decideCancelLine('T1', 'l1', { restoreQty: 1 }, {});
 assert.equal(d1.applied, 1);
 assert.equal(await qty(vid, L), 3, 'volvió a Lomas');
 assert.equal(await computeMlStockForVariant(vid), 5);
-await expectErr(decideCancelLine('T1', 'l1', { restoreQty: 1 }, {}), /ya se decidió/, 'doble decisión');
+await expectErr(decideCancelLine('T1', 'l1', { restoreQty: 1 }, {}), /ya se marcó/, 'doble marca');
 assert.equal(await qty(vid, L), 3, 'no se sumó dos veces');
 assert.equal(await countPendingCancelReviews(), 0);
 assert.equal((await review('T1', 'done')).lines[0].decision!.restoreQty, 1);
-console.log('2 ok: "sí volvió" repone una sola vez');
+console.log('2 ok: "volvió" repone una sola vez');
 
-// 3) Venta de 2: vuelve 1 y la otra no. Dos clics a la vez no duplican.
+// 3) Venta de 2: vuelve 1 y la otra sigue esperando. Dos clics a la vez no duplican.
 const s3 = await sell(2);
 assert.equal(await qty(vid, L), 1);
 await order('T3', 'assigned', 2, s3.id);
 await handleMlOrderCancelled({ id: 'T3' });
-const both = await Promise.allSettled([decideCancelLine('T3', 'l1', { restoreQty: 1 }, {}), decideCancelLine('T3', 'l1', { restoreQty: 1 }, {})]);
-assert.equal(both.filter((x) => x.status === 'fulfilled').length, 1, 'solo una de las dos decisiones entra');
-assert.equal(await qty(vid, L), 2, 'vuelve 1; la otra queda descontada');
-const d3 = (await review('T3', 'done')).lines[0].decision!;
-assert.equal(d3.restoreQty, 1); assert.equal(d3.discardQty, 1);
-console.log('3 ok: decisión parcial y doble clic');
+await Promise.allSettled([decideCancelLine('T3', 'l1', { restoreQty: 2 }, {}), decideCancelLine('T3', 'l1', { restoreQty: 2 }, {})]).then((both) => {
+  assert.equal(both.filter((x) => x.status === 'fulfilled').length, 1, 'solo una de las dos marcas entra');
+});
+assert.equal(await qty(vid, L), 3, 'volvieron las 2, una sola vez');
+const s3b = await sell(2);
+await order('T3b', 'assigned', 2, s3b.id);
+await handleMlOrderCancelled({ id: 'T3b' });
+await decideCancelLine('T3b', 'l1', { restoreQty: 1 }, {});
+assert.equal(await qty(vid, L), 2, 'volvió 1; la otra sigue descontada');
+const r3 = await review('T3b');
+assert.equal(r3.status, 'pending', 'sigue esperando la que falta');
+assert.equal(r3.lines.find((l) => l.id === 'l1')!.qty, 1);
+assert.equal(r3.lines.find((l) => l.id === 'l1-r1')!.decision!.restoreQty, 1);
+await decideCancelLine('T3b', 'l1', { restoreQty: 1 }, {});
+assert.equal(await qty(vid, L), 3);
+assert.equal((await review('T3b', 'done')).status, 'done');
+console.log('3 ok: vuelven de a una y doble clic');
 
-// 4) "No volvió": el stock queda como estaba.
+// 4) No existe "no volvió": mientras no se marque, sigue descontado y esperando.
 const s4 = await sell(1);
 await order('T4', 'assigned', 1, s4.id);
 await handleMlOrderCancelled({ id: 'T4' });
-await decideCancelLine('T4', 'l1', { restoreQty: 0 }, {});
-assert.equal(await qty(vid, L), 1, 'sigue descontado');
-console.log('4 ok: "no volvió" no repone');
+await expectErr(decideCancelLine('T4', 'l1', { restoreQty: 0 }, {}), /entre 1 y 1/, 'no se puede marcar 0');
+assert.equal(await qty(vid, L), 2, 'sigue descontado');
+assert.equal(await countPendingCancelReviews(), 1);
+await decideCancelLine('T4', 'l1', { restoreQty: 1 }, {});
+console.log('4 ok: sin marcar, sigue descontado');
 
 // 5) Cancelada SIN asignar: el stock físico no cambia y sigue apartada de lo publicado.
 await setStock(3, 2);
@@ -98,38 +111,32 @@ await order('T5', 'pending', 1);
 assert.equal(await computeMlStockForVariant(vid), 4, 'pendiente: apartada 1');
 await handleMlOrderCancelled({ id: 'T5' });
 assert.equal(await qty(vid, L) + await qty(vid, B), 5, 'stock físico intacto');
-assert.equal(await computeMlStockForVariant(vid), 4, 'cancelada sin decidir: sigue apartada en ML');
+assert.equal(await computeMlStockForVariant(vid), 4, 'cancelada sin marcar: sigue apartada en ML');
 assert.equal(await computeTnStockForVariant(vid), 4, 'y en Tienda Nube');
 const r5 = await review('T5');
 assert.equal(r5.assigned, false); assert.equal(r5.lines[0].name, 'Producto prueba cancelación');
-// "Sí, lo tengo": se libera, sin tocar el stock físico.
 const d5 = await decideCancelLine('T5', 'l1', { restoreQty: 1 }, {});
 assert.equal(d5.applied, 0);
 assert.equal(await computeMlStockForVariant(vid), 5, 'vuelve a publicarse');
 assert.equal(await qty(vid, L) + await qty(vid, B), 5);
-console.log('5 ok: sin asignar, queda apartada y "lo tengo" la libera');
+console.log('5 ok: sin asignar, queda apartada y "volvió" la libera');
 
-// 6) Sin asignar y "no lo tengo": se descuenta de la sucursal elegida (sin dejar negativo).
+// 6) Sin asignar, 2 unidades: vuelve 1 → queda 1 apartada; el stock físico no se toca.
 await order('T6', 'pending', 2);
 await handleMlOrderCancelled({ id: 'T6' });
 assert.equal(await computeMlStockForVariant(vid), 3, 'apartadas 2');
-await expectErr(decideCancelLine('T6', 'l1', { restoreQty: 0 }, {}), /sucursal/, 'falta la sucursal');
-const d6 = await decideCancelLine('T6', 'l1', { restoreQty: 0, branchId: B }, {});
-assert.equal(d6.applied, -2);
-assert.equal(await qty(vid, B), 0); assert.equal(await qty(vid, L), 3);
-assert.equal(await computeMlStockForVariant(vid), 3, 'publicado = lo que queda');
-await order('T7', 'pending', 1);
-await handleMlOrderCancelled({ id: 'T7' });
-const d7 = await decideCancelLine('T7', 'l1', { restoreQty: 0, branchId: B }, {});
-assert.equal(d7.applied, 0, 'Banfield ya estaba en 0: no queda negativo');
-assert.equal(await qty(vid, B), 0);
-console.log('6 ok: "no lo tengo" descuenta de la sucursal elegida');
+await decideCancelLine('T6', 'l1', { restoreQty: 1 }, {});
+assert.equal(await computeMlStockForVariant(vid), 4, 'queda 1 apartada');
+assert.equal(await qty(vid, L) + await qty(vid, B), 5);
+await decideCancelLine('T6', 'l1', { restoreQty: 1 }, {});
+assert.equal(await computeMlStockForVariant(vid), 5);
+console.log('6 ok: sin asignar, vuelven de a una');
 
 // 7) Una orden descartada (no reservaba nada) que se cancela: no hay nada que decidir.
 await order('T8', 'dismissed', 1);
 await handleMlOrderCancelled({ id: 'T8' });
 assert.equal(await countPendingCancelReviews(), 0);
-assert.equal(await computeMlStockForVariant(vid), 3);
+assert.equal(await computeMlStockForVariant(vid), 5);
 console.log('7 ok: una descartada no genera decisión');
 
 // ---------- Tienda Nube: mismo circuito ----------
@@ -164,9 +171,11 @@ await handleOrderCancelled({ id: 'T21' });
 assert.equal(await computeTnStockForVariant(vid), 3, 'cancelada sin decidir: sigue apartada');
 assert.equal(await computeMlStockForVariant(vid), 3, 'también en ML');
 assert.equal((await review('tn-T21')).lines[0].name, 'Producto prueba cancelación');
-await decideCancelLine('tn-T21', 'l1', { restoreQty: 1, branchId: B }, {});
-assert.equal(await qty(vid, B), 1, 'la que no está se descuenta de Banfield');
-assert.equal(await computeTnStockForVariant(vid), 4, 'la otra vuelve a la venta');
+await decideCancelLine('tn-T21', 'l1', { restoreQty: 1 }, {});
+assert.equal(await qty(vid, B), 2, 'el stock de las sucursales no se toca');
+assert.equal(await computeTnStockForVariant(vid), 4, 'volvió 1; la otra sigue apartada');
+await decideCancelLine('tn-T21', 'l1', { restoreQty: 1 }, {});
+assert.equal(await computeTnStockForVariant(vid), 5);
 console.log('9 ok: Tienda Nube sin asignar, apartada hasta decidir');
 
 // 10) TN: se saca 1 unidad de una orden pendiente (edición) → esa unidad queda a decidir.

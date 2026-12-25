@@ -2,12 +2,12 @@
 // (sin base), para poder probarlas. Ver services/mlCancelReview.ts.
 //
 // Cuando se cancela una venta online, el sistema NO repone el stock solo: deja un registro
-// por orden y el administrador decide, producto por producto, si las unidades vuelven a la
-// venta o no (a veces el producto no está físicamente: se rompió, no volvió, nunca estuvo).
+// por orden y el administrador marca, producto por producto, cuándo las unidades VOLVIERON a la
+// sucursal. Hasta entonces siguen descontadas / apartadas (el producto está volviendo).
 
 export type CancelDecision = {
   restoreQty: number;        // unidades que SÍ vuelven al stock
-  discardQty: number;        // unidades que NO vuelven
+  discardQty: number;        // (registros viejos) unidades marcadas como "no volvió"; hoy siempre 0
   branchId: string | null;   // sucursal donde se suma (asignada) o de la que se descuenta (sin asignar)
   at: string;
   userId: string | null;
@@ -74,31 +74,26 @@ export function heldByVariant(reviews: CancelReview[]): Map<string, number> {
 export type StockMove = { variantId: string; branchId: string; delta: number };
 
 /**
- * Valida una decisión y dice qué movimiento de stock corresponde (sin hacerlo).
- * - Orden que ya era venta: lo que vuelve se SUMA a la sucursal de la venta; lo que no vuelve
- *   no mueve nada (ya estaba descontado).
- * - Orden sin asignar: lo que vuelve no mueve nada (nunca se descontó; solo se libera); lo que
- *   NO vuelve se DESCUENTA de la sucursal que se elija.
+ * Valida "volvió al stock" y dice qué movimiento corresponde (sin hacerlo).
+ * Lo único que se marca es lo que VOLVIÓ (pedido del dueño 2026-12-25: el producto cancelado
+ * lo reenvían a la sucursal; hasta que llega sigue descontado y no hay nada más que decidir).
+ * - Orden que ya era venta: lo que vuelve se SUMA a la sucursal de la venta.
+ * - Orden sin asignar: el stock de la sucursal nunca bajó; solo se libera lo apartado.
+ * Si vuelven menos unidades de las que había, el resto queda esperando (remaining).
  */
-export function planDecision(review: CancelReview, lineId: string, input: { restoreQty: number; branchId?: string | null }): { line: CancelLine; restoreQty: number; discardQty: number; move: StockMove | null } {
+export function planDecision(review: CancelReview, lineId: string, input: { restoreQty: number }): { line: CancelLine; restoreQty: number; remaining: number; move: StockMove | null } {
   const line = review.lines.find((l) => l.id === lineId);
   if (!line) throw new Error('Producto no encontrado en esa cancelación');
-  if (!line.variantId) throw new Error('Ese producto no está vinculado al sistema: no hay stock que decidir');
-  if (line.decision) throw new Error('Ese producto ya se decidió');
+  if (!line.variantId) throw new Error('Ese producto no está vinculado al sistema: no hay stock que marcar');
+  if (line.decision) throw new Error('Ese producto ya se marcó');
   const qty = int(line.qty);
   const restoreQty = Math.round(Number(input.restoreQty));
-  if (!Number.isFinite(restoreQty) || restoreQty < 0 || restoreQty > qty) throw new Error(`La cantidad que vuelve tiene que estar entre 0 y ${qty}`);
-  const discardQty = qty - restoreQty;
-  if (review.assigned) {
-    if (!review.branchId) throw new Error('La venta no tiene sucursal');
-    return { line, restoreQty, discardQty, move: restoreQty > 0 ? { variantId: line.variantId, branchId: review.branchId, delta: restoreQty } : null };
-  }
-  if (discardQty > 0) {
-    const branchId = String(input.branchId ?? '');
-    if (!branchId) throw new Error('Elegí de qué sucursal se descuenta lo que no está');
-    return { line, restoreQty, discardQty, move: { variantId: line.variantId, branchId, delta: -discardQty } };
-  }
-  return { line, restoreQty, discardQty, move: null };
+  if (!Number.isFinite(restoreQty) || restoreQty < 1 || restoreQty > qty) throw new Error(`La cantidad que volvió tiene que estar entre 1 y ${qty}`);
+  if (review.assigned && !review.branchId) throw new Error('La venta no tiene sucursal');
+  return {
+    line, restoreQty, remaining: qty - restoreQty,
+    move: review.assigned ? { variantId: line.variantId, branchId: review.branchId!, delta: restoreQty } : null,
+  };
 }
 
 // Unidades que estaban en la orden y ya no están (por variante de Tienda Nube): lo que

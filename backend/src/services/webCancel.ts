@@ -63,7 +63,7 @@ export async function annulCancelledWebSale(saleId: string, info: { channel: Cha
       catch (e) { await deleteReview(review.id).catch(() => {}); throw e; }
       await notifyWebCancel({
         channel: info.channel, orderRef: info.orderRef, total: sale.total, items, branchId: sale.branchId, link: '/cancelaciones',
-        detail: `Se anuló la venta #${sale.number} de ${sale.branch?.name ?? sale.branchId} (${dayAR(sale.datetime)}). El stock NO volvió solo: entrá a Cancelaciones para decidir si vuelve.`,
+        detail: `Se anuló la venta #${sale.number} de ${sale.branch?.name ?? sale.branchId} (${dayAR(sale.datetime)}). El stock queda descontado hasta que marques en Cancelaciones que el producto volvió.`,
       });
       return { ok: true, annulled: sale.id, review: review.id };
     }

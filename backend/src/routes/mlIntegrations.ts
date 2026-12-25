@@ -1027,9 +1027,10 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
     });
     r.post('/ml-cancels/:id/decide', adminOnly, async (req) => {
       const { id } = req.params as { id: string };
-      const b = z.object({ lineId: z.string().max(20), restoreQty: z.number().int().min(0).max(100000), branchId: z.string().max(60).nullable().optional() }).parse(req.body ?? {});
+      // Solo se marca lo que VOLVIÓ al stock (restoreQty ≥ 1).
+      const b = z.object({ lineId: z.string().max(30), restoreQty: z.number().int().min(1).max(100000) }).passthrough().parse(req.body ?? {});
       const { decideCancelLine } = await import('../services/mlCancelReview.js');
-      const r2 = await decideCancelLine(id, b.lineId, { restoreQty: b.restoreQty, branchId: b.branchId }, { userId: (req as any).user?.userId });
+      const r2 = await decideCancelLine(id, b.lineId, { restoreQty: b.restoreQty }, { userId: (req as any).user?.userId });
       return { ok: true, applied: r2.applied, open: r2.open, status: r2.review.status };
     });
 
