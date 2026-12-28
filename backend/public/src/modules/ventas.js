@@ -446,7 +446,7 @@ function lineItem(it, badge) {
   const b = badge ? `<span class="text-[0.6rem] font-bold uppercase text-[#7d6c5c] mr-1">${badge}</span>` : '';
   return `
     <div class="flex justify-between items-start gap-3 py-1.5 border-b border-[#fff8f4] dark:border-[#241a0d] last:border-0">
-      ${thumbBox('v', it.variantId, { link: true })}
+      ${thumbBox('v', it.variantId, { zoom: true, title: it.name || '' })}
       <div class="min-w-0 flex-1">
         <div class="text-sm text-[#241a0d] dark:text-[#fff1e6] break-words leading-tight">${b}${escapeHtml(it.name || '')}</div>
         <div class="text-xs text-[#7d6c5c]">${it.qty} × ${money(it.unitPrice)} c/u</div>
