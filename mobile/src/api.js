@@ -43,7 +43,7 @@ export const getSalesToday = (token, branchId) => {
     status: 'confirmed',
     from: `${today}T00:00:00.000-03:00`,
     to: `${tomorrow}T00:00:00.000-03:00`, // exclusivo (lt), = fin del día AR
-    limit: '300',
+    limit: '5000',
   });
   if (branchId) qs.set('branchId', branchId);
   return req(`/api/sales?${qs.toString()}`, { token });

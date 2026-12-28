@@ -37,7 +37,8 @@ export async function metricsRoutes(app: FastifyInstance) {
   app.get('/reports/stock-snapshot', async (req) => {
     const q = req.query as { from?: string; to?: string; branchId?: string };
     if (!q.from || !q.to) throw new ValidationError('from y to requeridos (YYYY-MM-DD)');
-    return getStockSnapshot({ from: q.from + 'T00:00:00', to: q.to + 'T23:59:59', branchId: scopedBranch(req, q) });
+    // Día completo en hora de Argentina (sin zona el servidor lo corría 3 horas).
+    return getStockSnapshot({ from: q.from + 'T00:00:00.000-03:00', to: q.to + 'T23:59:59.999-03:00', branchId: scopedBranch(req, q) });
   });
 
   // Qué meses de foto de stock hay guardados.

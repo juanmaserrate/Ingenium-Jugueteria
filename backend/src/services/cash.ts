@@ -23,8 +23,13 @@ export async function dayStatus(branchId: string) {
   const now = new Date();
   const ar = new Date(now.getTime() - 3 * 3600 * 1000);
   const todayKey = ar.toISOString().slice(0, 10);
-  const movements = await prisma.cashMovement.findMany({ where: { branchId, box: 'register' }, orderBy: { datetime: 'desc' }, take: 200 });
-  const todays = movements.filter((m) => new Date(m.datetime.getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10) === todayKey);
+  // Se buscan la apertura y el cierre de HOY directamente. Antes se miraban los últimos 200
+  // movimientos: en un día con más de 200 la apertura quedaba afuera y la caja figuraba cerrada.
+  const startOfDay = new Date(`${todayKey}T00:00:00.000-03:00`);
+  const todays = await prisma.cashMovement.findMany({
+    where: { branchId, box: 'register', type: { in: ['opening', 'closing'] }, datetime: { gte: startOfDay } },
+    select: { type: true },
+  });
   const opened = todays.some((m) => m.type === 'opening');
   const closed = todays.some((m) => m.type === 'closing');
   return { isOpen: opened && !closed, openedToday: opened, closedToday: closed };

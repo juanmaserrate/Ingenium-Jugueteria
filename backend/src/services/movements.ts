@@ -59,7 +59,7 @@ export async function getProductMovements(productId: string, opts: { limit?: num
   }
 
   // --- Transferencias (confirmadas) ---
-  const transfers = await prisma.transfer.findMany({ where: { status: 'confirmed' }, orderBy: { datetime: 'desc' }, take: 1000 });
+  const transfers = await prisma.transfer.findMany({ where: { status: 'confirmed' }, orderBy: { datetime: 'desc' } });
   for (const t of transfers) {
     const items = (t.items as any[]) || [];
     for (const it of items) {
@@ -73,7 +73,7 @@ export async function getProductMovements(productId: string, opts: { limit?: num
   }
 
   // --- Devoluciones / canjes ---
-  const returns = await prisma.return.findMany({ orderBy: { datetime: 'desc' }, take: 1000 });
+  const returns = await prisma.return.findMany({ orderBy: { datetime: 'desc' } });
   for (const r of returns) {
     const ret = (r.returnedItems as any[]) || [];
     const tak = (r.takenItems as any[]) || [];

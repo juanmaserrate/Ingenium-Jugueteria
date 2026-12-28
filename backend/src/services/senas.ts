@@ -32,7 +32,7 @@ export async function listSenas(opts: { customerId?: string; status?: string; br
   const rows = await prisma.sena.findMany({
     where: Object.keys(where).length ? where : undefined,
     orderBy: { createdAt: 'desc' },
-    take: 1000,
+    take: 100000,
     include: { customer: { select: { id: true, name: true, documentNumber: true, phone: true } }, items: { orderBy: { createdAt: 'asc' } } },
   });
   // N° de la venta en la que se usó (para mostrarlo en el listado).

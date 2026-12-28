@@ -42,7 +42,7 @@ export async function mount(el) {
 
 async function loadData() {
   const [products, customersRaw, sales, returnsRaw, creditNotesRaw, methodsCfg] = await Promise.all([
-    P.list(), api('/api/customers'), api('/api/sales'),
+    P.list(), api('/api/customers'), api('/api/sales?status=confirmed&limit=100'),
     Returns.list(), Returns.listCreditNotes(), Settings.getConfig('payment_methods', []),
   ]);
   const stocks = products.flatMap(p => p._stocks || []);
@@ -188,7 +188,7 @@ function renderNew(container) {
               <label class="text-xs font-bold text-[#7d6c5c] uppercase">Venta original (opcional)</label>
               <select id="r-sale" class="ing-input w-full mt-1">
                 <option value="">— N/A —</option>
-                ${state.data.sales.slice(-30).reverse().map(s => `<option value="${s.id}" ${state.original_sale_id===s.id?'selected':''}>#${s.number} · ${fmtDateTime(s.datetime)} · ${money(s.total)}</option>`).join('')}
+                ${state.data.sales.slice(0, 30).map(s => `<option value="${s.id}" ${state.original_sale_id===s.id?'selected':''}>#${s.number} · ${fmtDateTime(s.datetime)} · ${money(s.total)}</option>`).join('')}
               </select>
             </div>
 

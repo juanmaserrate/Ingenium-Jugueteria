@@ -478,7 +478,6 @@ export async function integrationsRoutes(app: FastifyInstance) {
       const rows = await prisma.tnOrderPending.findMany({
         where: { status: 'assigned', assignedAt: { gte: new Date(q.from), lt: new Date(q.to) } },
         select: { tnOrderId: true, number: true, total: true, assignedBranchId: true, assignedSaleId: true, assignedAt: true, rawPayload: true },
-        take: 2000,
       });
       const num = (v: any) => (v == null || v === '' ? null : Number(v));
       return rows.map(({ rawPayload, ...o }, i) => {

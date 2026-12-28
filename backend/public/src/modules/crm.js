@@ -34,16 +34,18 @@ let cache = null;
 async function render(el, reload = true) {
   if (reload || !cache) {
     // Clientes y ventas del backend (fuente de verdad, compartida con el POS).
-    const [customers, sales] = await Promise.all([
+    // Las compras de cada cliente las suma el servidor sobre TODAS las ventas (antes se
+    // traían las últimas 5000 y a los clientes más antiguos les faltaban compras).
+    const [customers, stats] = await Promise.all([
       api('/api/customers').catch(() => []),
-      api('/api/sales?status=confirmed&limit=5000').catch(() => []),
+      api('/api/sales/customer-stats').catch(() => []),
     ]);
     // Clientes que quedaron guardados SOLO en esta PC (creados antes de migrar el
     // módulo al servidor). Se ofrecen para importar al backend.
     const localCustomers = (await getAll('customers').catch(() => [])) || [];
-    cache = { customers, sales, localCustomers };
+    cache = { customers, stats, localCustomers };
   }
-  const { customers, sales, localCustomers } = cache;
+  const { customers, stats, localCustomers } = cache;
   const q = state.search.toLowerCase();
   const thisMonth = new Date().getMonth() + 1;
   const list = (customers || []).filter(c => {
@@ -58,15 +60,9 @@ async function render(el, reload = true) {
 
   // Estadísticas por cliente derivadas de las ventas reales del backend.
   const statsMap = {};
-  for (const s of (sales || [])) {
-    const cid = s.customerId;
-    if (!cid) continue;
-    const e = statsMap[cid] || { salesCount: 0, spent: 0, lastPurchase: null };
-    e.salesCount++;
-    e.spent += Number(s.total) || 0;
-    const dt = s.datetime;
-    if (dt && (!e.lastPurchase || String(dt) > String(e.lastPurchase))) e.lastPurchase = dt;
-    statsMap[cid] = e;
+  for (const s of (stats || [])) {
+    if (!s.customerId) continue;
+    statsMap[s.customerId] = { salesCount: s.salesCount || 0, spent: Number(s.spent) || 0, lastPurchase: s.lastPurchase || null };
   }
 
   el.innerHTML = `

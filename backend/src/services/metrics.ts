@@ -280,10 +280,11 @@ export async function getBalance(params: { branchId?: string; from: string; to: 
   const [agg, payments, sales, returns, senasNew, senasRefunded] = await Promise.all([
     prisma.sale.aggregate({ _sum: { total: true }, _count: true, where }),
     prisma.salePayment.groupBy({ by: ['methodId', 'methodName'], _sum: { amount: true }, where: { sale: where } }),
-    prisma.sale.findMany({ where, orderBy: { datetime: 'desc' }, take: 1000,
+    // Sin tope: la pantalla Saldo filtra y cuenta sobre esta lista, tiene que venir completa.
+    prisma.sale.findMany({ where, orderBy: { datetime: 'desc' },
       select: { id: true, number: true, datetime: true, total: true, branchId: true, payments: { select: { methodName: true, amount: true } } } }),
     prisma.return.findMany({ where: { ...(branchId ? { branchId } : {}), datetime: { gte, lt } },
-      orderBy: { datetime: 'desc' }, take: 1000,
+      orderBy: { datetime: 'desc' },
       select: { id: true, number: true, datetime: true, returnedTotal: true, takenTotal: true, difference: true } }),
     // Señas COBRADAS en el período (plata que entró como anticipo), por medio de pago.
     prisma.sena.groupBy({ by: ['methodName'], _sum: { amount: true }, _count: true, where: { ...senaWhere, createdAt: { gte, lt } } }),
@@ -315,6 +316,19 @@ export async function getBalance(params: { branchId?: string; from: string; to: 
     },
     sales, returns,
   };
+}
+
+// ---------- CLIENTES: compras, gastado y última compra de cada uno ----------
+// Se suma en la base (todas las ventas confirmadas con cliente), no sobre una lista recortada.
+export async function getCustomerStats(params: { branchId?: string } = {}) {
+  const rows = await prisma.sale.groupBy({
+    by: ['customerId'],
+    where: { ...branchWhere(params.branchId), ...confirmed, customerId: { not: null } },
+    _count: { _all: true }, _sum: { total: true }, _max: { datetime: true },
+  });
+  return rows.map((r) => ({
+    customerId: r.customerId, salesCount: r._count._all, spent: r._sum.total ?? 0, lastPurchase: r._max.datetime,
+  }));
 }
 
 // ---------- PROFITS / GANANCIAS (P&L mensual) ----------

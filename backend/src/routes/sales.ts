@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { confirmSale, cancelSale, listSales, getSale } from '../services/sales.js';
+import { getCustomerStats } from '../services/metrics.js';
 import { assertBranchAccess } from '../auth/jwt.js';
 
 const itemSchema = z.object({
@@ -57,6 +58,13 @@ export async function salesRoutes(app: FastifyInstance) {
       branchId, limit: q.limit ? parseInt(q.limit) : undefined,
       from: q.from, to: q.to, status: q.status, source: q.source, customerId: q.customerId,
     });
+  });
+
+  // Compras, gastado y última compra por cliente (para la pantalla Clientes).
+  app.get('/sales/customer-stats', async (req) => {
+    const q = req.query as { branchId?: string };
+    const branchId = req.user.role === 'admin' ? q.branchId : req.user.branchId;
+    return getCustomerStats({ branchId });
   });
 
   app.get('/sales/:id', async (req) => {

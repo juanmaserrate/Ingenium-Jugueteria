@@ -10,7 +10,8 @@ import { emit, EV } from '../core/events.js';
 import { round2 } from '../core/format.js';
 
 export async function list() {
-  return api('/api/returns');
+  // Todas las devoluciones (sin el tope de 1000 que trae el servidor por defecto).
+  return api('/api/returns?limit=100000');
 }
 
 export async function listCreditNotes() {

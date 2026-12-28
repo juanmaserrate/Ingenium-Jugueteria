@@ -66,7 +66,11 @@ async function render(el) {
   const totalSales = usingLocalFilter ? filteredSales.reduce((s, x) => s + (x.total || 0), 0) : data.facturado;
   const totalReturns = data.devuelto;
   const netBalance = totalSales - totalReturns;
-  const ticketPromedio = filteredSales.length ? totalSales / filteredSales.length : 0;
+  // Cantidad real de ventas: la que cuenta el servidor (o las filtradas, si hay filtro local).
+  const nSales = usingLocalFilter ? filteredSales.length : (data.count ?? filteredSales.length);
+  const ticketPromedio = nSales ? totalSales / nSales : 0;
+  // Filas que se dibujan (los totales cuentan todas).
+  const SHOWN = 500;
   const methodNames = [...new Set((data.methods || []).map(m => m.methodName))];
   const byMethod = {};
   for (const m of (data.methods || [])) byMethod[m.methodName] = m.amount;
@@ -114,7 +118,7 @@ async function render(el) {
       <div class="ing-card p-4">
         <div class="text-[10px] font-black uppercase text-[#7d6c5c]">Facturado</div>
         <div class="text-3xl font-black text-[#d82f1e] mt-1">${money(totalSales)}</div>
-        <div class="text-xs text-[#7d6c5c]">${filteredSales.length} ventas</div>
+        <div class="text-xs text-[#7d6c5c]">${nSales} ventas</div>
       </div>
       <div class="ing-card p-4">
         <div class="text-[10px] font-black uppercase text-[#7d6c5c]">Devuelto</div>
@@ -137,7 +141,7 @@ async function render(el) {
         <table class="ing-table w-full">
           <thead><tr><th>#</th><th>Fecha</th><th>Cliente</th><th>Items</th><th class="text-right">Total</th><th>Medios</th></tr></thead>
           <tbody>
-            ${filteredSales.length ? filteredSales.map(s => `
+            ${filteredSales.length ? filteredSales.slice(0, SHOWN).map(s => `
               <tr>
                 <td class="font-mono font-bold">#${s.number}</td>
                 <td class="text-xs">${fmtDateTime(s.datetime)}</td>
@@ -146,7 +150,7 @@ async function render(el) {
                 <td class="text-right font-bold text-[#d82f1e]">${money(s.total)}</td>
                 <td class="text-xs">${(s.payments || []).map(p => p.methodName).join(', ')}</td>
               </tr>
-            `).join('') : `<tr><td colspan="6" class="text-center py-8 text-[#7d6c5c]">Sin ventas en el período</td></tr>`}
+            `).join('') + (filteredSales.length > SHOWN ? `<tr><td colspan="6" class="text-center py-3 text-xs text-[#7d6c5c]">Se muestran las ${SHOWN} ventas más nuevas de ${filteredSales.length}. Los totales de arriba cuentan todas.</td></tr>` : '') : `<tr><td colspan="6" class="text-center py-8 text-[#7d6c5c]">Sin ventas en el período</td></tr>`}
           </tbody>
         </table>
       </div>

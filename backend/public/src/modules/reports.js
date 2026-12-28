@@ -1074,7 +1074,7 @@ async function repInventory(f = {}) {
 
 async function repTransfers(f = {}) {
   const [transfersAll, branches, products] = await Promise.all([
-    api('/api/transfers').catch(() => []), getBranches(), Products.list(),
+    api('/api/transfers?limit=100000').catch(() => []), getBranches(), Products.list(),
   ]);
   const transfers = (transfersAll || []).filter(t =>
     dtInRange(t.datetime, f.from, f.to) &&

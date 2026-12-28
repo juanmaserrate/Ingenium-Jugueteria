@@ -43,7 +43,7 @@ export async function listReturns(opts: { branchId?: string; from?: string; to?:
 }
 
 export async function listCreditNotes() {
-  return prisma.creditNote.findMany({ orderBy: { issuedAt: 'desc' }, take: 1000 });
+  return prisma.creditNote.findMany({ orderBy: { issuedAt: 'desc' }, take: 100000 });
 }
 
 // Busca un vale por código y valida que se pueda usar (no canjeado, no vencido).
