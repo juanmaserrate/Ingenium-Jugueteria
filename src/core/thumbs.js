@@ -104,11 +104,11 @@ function openZoom(url, title) {
   ov.className = 'fixed inset-0 z-[10000] bg-black/70 flex items-center justify-center p-6';
   ov.style.animation = 'toastIn .15s ease-out';
   ov.innerHTML = `
-    <div class="relative bg-white dark:bg-[#1f1712] rounded-3xl shadow-2xl p-4 max-w-[min(90vw,900px)] flex flex-col items-center">
+    <div class="relative bg-white dark:bg-[#1f1712] rounded-3xl shadow-2xl p-4 flex flex-col items-center" style="max-width:94vw">
       <button type="button" data-zoom-close title="Cerrar" class="absolute -top-3 -right-3 w-10 h-10 rounded-full bg-white dark:bg-[#2a2018] shadow-lg text-[#241a0d] dark:text-[#fff1e6] flex items-center justify-center hover:bg-[#fff1e6]">
         <span class="material-symbols-outlined">close</span>
       </button>
-      <img src="${esc(big)}" alt="" class="w-[min(80vw,640px)] h-[min(75vh,640px)] object-contain rounded-xl bg-white" />
+      <img src="${esc(big)}" alt="" class="object-contain rounded-xl bg-white" style="width:min(90vw,1000px);height:min(78vh,1000px)" />
       ${title ? `<div class="mt-3 text-center text-lg font-black text-[#241a0d] dark:text-[#fff1e6] max-w-full break-words">${esc(title)}</div>` : ''}
     </div>`;
   const img = ov.querySelector('img');

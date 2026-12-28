@@ -131,7 +131,7 @@ function renderOrder(o, branches) {
   const items = (o.items || []).map((i) => `
     <tr class="border-b border-[#fff1e6]">
       <td class="py-1 px-2 text-sm"><div class="flex items-start gap-3">
-        ${thumbBox('v', i.system?.variantId || '', { size: 'w-14 h-14', zoom: true, title: String(i.title || i.system?.name || '') })}
+        ${thumbBox('v', i.system?.variantId || '', { size: 'w-24 h-24', zoom: true, title: String(i.title || i.system?.name || '') })}
         <div class="min-w-0">${esc(i.title || i.mlItemId)}${systemLine(i)}</div>
       </div></td>
       <td class="py-1 px-2 text-sm text-center">${Number(i.qty)}</td>
