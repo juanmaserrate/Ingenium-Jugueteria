@@ -333,7 +333,7 @@ function render(el) {
         <span class="w-6"></span><span>Fecha y hora</span><span>Método de pago</span><span class="text-right">Total</span>
       </div>
       <div id="v-rows">
-        ${list.length ? list.slice(0, state.shown).map(rowHTML).join('') : `
+        ${list.length ? list.slice(0, state.shown).map((e, i) => rowHTML(e, i)).join('') : `
           <div class="p-10 text-center text-[#7d6c5c]"><span class="material-symbols-outlined text-4xl">receipt_long</span>
             <p class="mt-2 font-bold">No hay movimientos para mostrar</p></div>`}
       </div>
@@ -355,7 +355,7 @@ function payLabel(e) {
   return pays.map(p => `${p.methodName || p.methodId} (${money(p.amount)})`).join(' + ');
 }
 
-function rowHTML(e) {
+function rowHTML(e, i = 0) {
   const d = new Date(e.datetime);
   const fecha = d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const hora = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -424,7 +424,7 @@ function rowHTML(e) {
   }
 
   return `
-    <div class="border-b border-[#fff1e6] dark:border-[#2a2018] last:border-0">
+    <div class="border-b border-[#fff1e6] dark:border-[#2a2018] last:border-0 ${i % 2 ? 'bg-[#fcf5ef] dark:bg-white/[.03]' : ''}">
       <button type="button" data-row="${e.id}" class="w-full text-left px-4 py-3 grid grid-cols-[auto_1fr_auto] md:grid-cols-[auto_1fr_1.4fr_auto] gap-3 items-center hover:bg-[#fff8f4] dark:hover:bg-[#241a0d] transition-colors">
         <span class="material-symbols-outlined text-[#7d6c5c] transition-transform ${open ? 'rotate-90' : ''}" data-chev="${e.id}">chevron_right</span>
         <span class="min-w-0">
