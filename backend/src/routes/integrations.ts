@@ -518,12 +518,37 @@ export async function integrationsRoutes(app: FastifyInstance) {
         orderBy: { receivedAt: 'desc' },
         take: 500,
       });
+      // Cada ítem trae el nombre de Tienda Nube: se le agrega cómo se llama el producto EN EL
+      // SISTEMA, su código y el stock por sucursal, para encontrarlo y elegir de dónde sale.
+      const withSystem = async (list: typeof orders) => {
+        const ids = [...new Set(list.flatMap((o) => (o.items as any[] || []).map((i) => String(i?.tnVariantId ?? ''))).filter(Boolean))];
+        if (!ids.length) return list;
+        const maps = await prisma.variantTnMapping.findMany({
+          where: { tnVariantId: { in: ids } },
+          select: { tnVariantId: true, variant: { select: { name: true, product: { select: { name: true, code: true, _count: { select: { variants: true } } } }, stocks: { select: { branchId: true, qty: true } } } } },
+        });
+        const byTn = new Map(maps.map((m) => [m.tnVariantId, m.variant]));
+        return list.map((o) => ({
+          ...o,
+          items: (o.items as any[] || []).map((i) => {
+            const v = byTn.get(String(i?.tnVariantId ?? ''));
+            return {
+              ...i,
+              system: v ? {
+                name: v.product.name, code: v.product.code,
+                variant: v.product._count.variants > 1 ? v.name : null,
+                stock: Object.fromEntries(v.stocks.map((s) => [s.branchId, s.qty])),
+              } : null,
+            };
+          }),
+        }));
+      };
       // Solo la vista de PENDIENTES se depura contra TN: si una orden ya está
       // enviada/retirada/cerrada/cancelada en TN, deja de necesitar asignación → la
       // ocultamos y la marcamos resuelta (fulfilled/cancelled) para que no reaparezca.
-      if (status !== 'pending') return orders;
+      if (status !== 'pending') return withSystem(orders);
       const tn = await getTnClient();
-      if (!tn) return orders; // sin TN no podemos verificar → mostramos lo que hay
+      if (!tn) return withSystem(orders); // sin TN no podemos verificar → mostramos lo que hay
       // Presupuesto de llamadas a TN por request: evita que un backlog grande dispare
       // cientos de getOrder en una sola carga. Las cacheadas no gastan presupuesto, así
       // que en varias cargas (con la caché) se va depurando toda la cola sin trabar.
@@ -561,7 +586,7 @@ export async function integrationsRoutes(app: FastifyInstance) {
           visible.push(o); // si falla la consulta a TN, no la ocultamos
         }
       }
-      return visible;
+      return withSystem(visible);
     });
 
     r.post('/tn-orders/:id/assign', async (req) => {

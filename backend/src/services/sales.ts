@@ -87,27 +87,40 @@ export async function listSales(opts: { branchId?: string; limit?: number; from?
     orderBy: { datetime: 'desc' },
     take: opts.limit ?? 1000,
   });
-  return withMlOrderNumber(sales);
+  return withOnlineOrderNumber(sales);
 }
 
-// A las ventas que vienen de Mercado Libre se les agrega el número de venta de ML (el que
-// muestra ML en "Ventas": el del carrito si fue una compra de varios productos, si no el de
-// la orden), para poder buscarla allá. Las ventas viejas sin la orden guardada usan el número
-// que quedó en offlineId ("ml_<orden>").
-async function withMlOrderNumber<T extends { id: string; source: string | null; offlineId: string | null }>(sales: T[]): Promise<Array<T & { mlOrderNumber: string | null }>> {
+// A las ventas online se les agrega el número con el que figuran en su canal, para poder
+// buscarlas allá:
+//  - Mercado Libre (mlOrderNumber): el que muestra ML en "Ventas" (el del carrito si fue una
+//    compra de varios productos, si no el de la orden). Las ventas viejas sin la orden
+//    guardada usan el número que quedó en offlineId ("ml_<orden>").
+//  - Tienda Nube (tnOrderNumber): el número de orden de la tienda (#1234), no el id interno.
+async function withOnlineOrderNumber<T extends { id: string; source: string | null; offlineId: string | null; tnOrderId: string | null }>(sales: T[]): Promise<Array<T & { mlOrderNumber: string | null; tnOrderNumber: string | null }>> {
+  const CHUNK = 5000;
   const mlIds = sales.filter((s) => s.source === 'ml').map((s) => s.id);
-  const numberBySale = new Map<string, string>();
-  for (let i = 0; i < mlIds.length; i += 5000) {
+  const mlBySale = new Map<string, string>();
+  for (let i = 0; i < mlIds.length; i += CHUNK) {
     const rows = await prisma.mlOrderPending.findMany({
-      where: { assignedSaleId: { in: mlIds.slice(i, i + 5000) } },
+      where: { assignedSaleId: { in: mlIds.slice(i, i + CHUNK) } },
       select: { assignedSaleId: true, number: true, mlOrderId: true },
     });
-    for (const r of rows) if (r.assignedSaleId) numberBySale.set(r.assignedSaleId, r.number || r.mlOrderId);
+    for (const r of rows) if (r.assignedSaleId) mlBySale.set(r.assignedSaleId, r.number || r.mlOrderId);
+  }
+  const tnOrderIds = [...new Set(sales.filter((s) => s.source === 'tn' && s.tnOrderId).map((s) => s.tnOrderId as string))];
+  const tnByOrder = new Map<string, string>();
+  for (let i = 0; i < tnOrderIds.length; i += CHUNK) {
+    const rows = await prisma.tnOrderPending.findMany({
+      where: { tnOrderId: { in: tnOrderIds.slice(i, i + CHUNK) } },
+      select: { tnOrderId: true, number: true },
+    });
+    for (const r of rows) if (r.number) tnByOrder.set(r.tnOrderId, r.number);
   }
   return sales.map((s) => ({
     ...s,
     mlOrderNumber: s.source !== 'ml' ? null
-      : numberBySale.get(s.id) ?? (s.offlineId?.startsWith('ml_') ? s.offlineId.slice(3) : null),
+      : mlBySale.get(s.id) ?? (s.offlineId?.startsWith('ml_') ? s.offlineId.slice(3) : null),
+    tnOrderNumber: s.source === 'tn' && s.tnOrderId ? tnByOrder.get(s.tnOrderId) ?? null : null,
   }));
 }
 
@@ -117,7 +130,7 @@ export async function getSale(id: string) {
     include: { items: true, payments: true, customer: true, branch: true, seller: true },
   });
   if (!sale) throw new NotFoundError('Sale', id);
-  return (await withMlOrderNumber([sale]))[0];
+  return (await withOnlineOrderNumber([sale]))[0];
 }
 
 function computeItemSubtotal(item: SaleItemInput): number {
