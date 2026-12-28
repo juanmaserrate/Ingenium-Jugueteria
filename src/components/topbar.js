@@ -45,7 +45,7 @@ function beep() {
 }
 async function popNewNotifications(firstRun = false) {
   let list = [];
-  try { list = await Notif.listAll({ onlyUnread: true }); } catch { return; }
+  try { list = await Notif.listAll({ onlyUnread: true, includeLocal: false }); } catch { return; }
   const seen = seenSet();
   const fresh = list.filter(n => !seen.has(n.id));
   // Primera vez en este navegador: solo se avisan las de las últimas 12 h (no todo el historial).
@@ -57,9 +57,9 @@ async function popNewNotifications(firstRun = false) {
   beep();
   for (const n of toPop.slice(0, 4).reverse()) {
     const kind = n.type === 'error' ? 'error' : n.type === 'success' ? 'success' : 'warn';
-    Notif.toast(`${n.title}${n.body ? ' — ' + n.body : ''}`, kind, n.link ? { action: { label: 'Ver', timeoutMs: 6000, onClick: async () => { await Notif.markRead(n.id); navigate(n.link); } } } : {});
+    Notif.toast(`${n.title}${n.body ? ' — ' + n.body : ''}`, kind, n.link ? { noLog: true, action: { label: 'Ver', timeoutMs: 6000, onClick: async () => { await Notif.markRead(n.id); navigate(n.link); } } } : { noLog: true });
   }
-  if (toPop.length > 4) Notif.toast(`Y ${toPop.length - 4} aviso(s) más en la campana`, 'info');
+  if (toPop.length > 4) Notif.toast(`Y ${toPop.length - 4} aviso(s) más en la campana`, 'info', { noLog: true });
   emit(EV.NOTIFICATION_NEW, null); // refresca el número de la campana
 }
 async function fetchFp() {
@@ -81,6 +81,7 @@ const PAGE_LABELS = {
   '/checks': 'Cheques',
   '/employees': 'Empleados',
   '/tasks': 'Tareas',
+  '/notificaciones': 'Notificaciones',
   '/calendar': 'Calendario',
   '/reports': 'Reportes',
   '/history': 'Historial',
@@ -276,8 +277,12 @@ function openBellPanel() {
       <span class="font-black text-[#241a0d]">Notificaciones</span>
       <button id="bp-markall" class="text-xs text-[#d82f1e] font-bold hover:underline">Marcar todas leídas</button>
     </div>
-    <div id="bp-list" class="overflow-y-auto max-h-[60vh] p-2">
+    <div id="bp-list" class="overflow-y-auto max-h-[calc(70vh-8rem)] p-2">
       <div class="p-4 text-center text-[#7d6c5c] text-sm">Cargando...</div>
+    </div>
+    <div class="flex justify-between items-center px-5 py-3 border-t border-[#fff1e6]">
+      <button id="bp-clear" class="text-xs text-[#7d6c5c] font-bold hover:text-[#d82f1e] flex items-center gap-1"><span class="material-symbols-outlined text-sm">delete_sweep</span> Limpiar leídas</button>
+      <a href="#/notificaciones" id="bp-all" class="text-xs text-[#d82f1e] font-bold hover:underline flex items-center gap-1">Ver todas <span class="material-symbols-outlined text-sm">arrow_forward</span></a>
     </div>
   `;
   document.body.appendChild(panel);
@@ -290,7 +295,7 @@ function openBellPanel() {
     }
     body.innerHTML = list.slice(0, 30).map(n => `
       <div ${n.link ? `data-ntf-link="${esc(n.link)}" data-ntf-id="${esc(n.id)}"` : ''} class="p-3 rounded-xl hover:bg-[#fff1e6] flex gap-3 ${n.link ? 'cursor-pointer' : ''} ${n.read_at ? 'opacity-60' : ''}">
-        <span class="material-symbols-outlined text-[#d82f1e]">${n.read_at ? 'notifications' : 'notifications_active'}</span>
+        <span class="material-symbols-outlined ${n.type === 'error' ? 'text-red-600' : n.type === 'warn' ? 'text-amber-500' : n.type === 'success' ? 'text-green-600' : 'text-[#d82f1e]'}">${n.local ? ({ success: 'check_circle', error: 'error', warn: 'warning' }[n.type] || 'info') : n.read_at ? 'notifications' : 'notifications_active'}</span>
         <div class="flex-1">
           <div class="font-bold text-sm">${esc(n.title)}</div>
           ${n.body ? `<div class="text-xs text-[#7d6c5c] mt-0.5">${esc(n.body)}</div>` : ''}
@@ -309,6 +314,12 @@ function openBellPanel() {
     await Notif.markAllRead();
     panel.remove();
   });
+  panel.querySelector('#bp-clear').addEventListener('click', async () => {
+    const n = await Notif.clear({ onlyRead: true });
+    panel.remove();
+    Notif.toast(n ? `Se limpiaron ${n} notificaciones leídas` : 'No había notificaciones leídas', 'success', { noLog: true });
+  });
+  panel.querySelector('#bp-all').addEventListener('click', () => panel.remove());
 
   const close = (e) => {
     if (!panel.contains(e.target)) { panel.remove(); document.removeEventListener('click', close, true); }

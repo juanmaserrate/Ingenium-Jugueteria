@@ -24,19 +24,59 @@ export async function push({ title, body = '', type = 'info', link = null, branc
   return notif;
 }
 
-export async function listAll({ onlyUnread = false } = {}) {
+// Avisos de pantalla (toasts) guardados en ESTA PC, para que también queden en la campana.
+// Se guardan como ya leídos (el usuario los vio al aparecer) y no viajan al servidor:
+// si no, cada aviso de una PC saltaría en todas las demás de la sucursal.
+const LOCAL_KEY = 'ntf_local';
+const LOCAL_MAX = 300;
+function readLocal() { try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]'); } catch { return []; } }
+function writeLocal(arr) { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(arr.slice(-LOCAL_MAX))); } catch { /* sin storage */ } }
+function logLocal(message, kind) {
+  const now = new Date().toISOString();
+  const s = currentSession();
+  const arr = readLocal();
+  arr.push({ id: newId('ntl'), datetime: now, user_id: s?.user_id || null, branch_id: s?.branch_id ?? null,
+    type: kind, title: String(message ?? ''), body: '', link: null, read_at: now, local: true });
+  writeLocal(arr);
+}
+
+export async function listAll({ onlyUnread = false, includeLocal = true } = {}) {
   const all = (await Kv.list('notifications').catch(() => [])) || [];
   // Cada sucursal ve las suyas y las generales (sin sucursal).
   const br = activeBranchId();
-  const mine = all.filter(n => !n.branch_id || !br || n.branch_id === br);
+  const local = includeLocal ? readLocal() : [];
+  const mine = [...all, ...local].filter(n => !n.branch_id || !br || n.branch_id === br);
   const filt = onlyUnread ? mine.filter(n => !n.read_at) : mine;
   return filt.sort((a, b) => String(b.datetime).localeCompare(String(a.datetime)));
+}
+
+// Borra notificaciones por id (las del servidor y las de esta PC).
+export async function remove(ids) {
+  const set = new Set(Array.isArray(ids) ? ids : [ids]);
+  const local = readLocal();
+  const keep = local.filter(n => !set.has(n.id));
+  if (keep.length !== local.length) writeLocal(keep);
+  const localIds = new Set(local.map(n => n.id));
+  const server = [...set].filter(id => !localIds.has(id));
+  // De a 10 a la vez: limpiar cientos no tarda una eternidad ni satura el servidor.
+  for (let i = 0; i < server.length; i += 10) {
+    await Promise.all(server.slice(i, i + 10).map(id => Kv.del('notifications', id).catch(() => null)));
+  }
+  emit(EV.NOTIFICATION_NEW, null);
+}
+
+// Limpia la campana: todas las que ve esta sucursal, o solo las ya leídas.
+export async function clear({ onlyRead = false } = {}) {
+  const list = await listAll();
+  const ids = list.filter(n => !onlyRead || n.read_at).map(n => n.id);
+  if (ids.length) await remove(ids);
+  return ids.length;
 }
 
 export async function markRead(id) {
   const all = (await Kv.list('notifications').catch(() => [])) || [];
   const n = all.find(x => x.id === id);
-  if (!n) return;
+  if (!n) return; // las de esta PC ya nacen leídas
   n.read_at = new Date().toISOString();
   try { await Kv.put('notifications', n); } catch { /* noop */ }
   emit(EV.NOTIFICATION_NEW, n);
@@ -71,6 +111,8 @@ export function toast(message, kind = 'info', opts = {}) {
     ${actionHTML}
   `;
   c.appendChild(el);
+  // Todo aviso queda guardado en la campana (salvo los que ya vienen de la campana).
+  if (!opts.noLog && String(message ?? '').trim()) logLocal(message, kind);
   // Máximo 3 avisos a la vista: si llega uno más, se va el más viejo (no tapan la pantalla).
   while (c.children.length > 3) c.firstElementChild.remove();
   // Duración corta: éxito/info 2,5 s; advertencias y errores 4 s (hay que leerlos).

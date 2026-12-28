@@ -138,6 +138,7 @@
     registerRoute('/cancelaciones-ml',     () => import('./src/modules/cancelaciones-ml.js')); // dirección anterior (avisos viejos)
     registerRoute('/senas',                () => import('./src/modules/senas.js'));
     registerRoute('/asistente',            () => import('./src/modules/assistant.js'));
+    registerRoute('/notificaciones',       () => import('./src/modules/notificaciones.js'));
 
     // Arrancar cola de sync local para modo offline
     import('./src/core/sync-queue.js');

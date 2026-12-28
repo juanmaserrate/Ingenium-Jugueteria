@@ -63,6 +63,7 @@ const NAV = [
   { path: '/tasks',        label: 'Tareas',           icon: 'task_alt', admin: true },
 
   { section: 'Adicional' },
+  { path: '/notificaciones', label: 'Notificaciones',  icon: 'notifications' },
   { path: '/calendar',     label: 'Calendario',       icon: 'calendar_month', admin: true },
   { path: '/reports',      label: 'Reportes',         icon: 'summarize', admin: true },
   { path: '/history',      label: 'Historial',        icon: 'history', admin: true },
