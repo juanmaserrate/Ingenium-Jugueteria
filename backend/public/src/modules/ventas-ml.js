@@ -117,7 +117,14 @@ function renderOrder(o, branches) {
     const s = i.system;
     if (!s) return '';
     const stock = branches.map((b) => `${esc(b.name)} ${Number(s.stock?.[b.id] ?? 0)}`).join(' · ');
-    return `<div class="text-xs text-[#7d6c5c] mt-0.5">En el sistema: <b>${esc(s.name)}${s.variant ? ' – ' + esc(s.variant) : ''}</b> · código ${esc(s.code || '—')} · stock: ${stock}</div>`;
+    // El nombre abre, en otra pestaña, el Inventario con ese producto ya buscado (por código,
+    // que no se repite; si no tiene código, por nombre).
+    const label = `${esc(s.name)}${s.variant ? ' – ' + esc(s.variant) : ''}`;
+    const term = String(s.code || s.name || '').trim();
+    const name = term
+      ? `<a href="#/inventory?buscar=${encodeURIComponent(term)}" target="_blank" rel="noopener" title="Ver este producto en el Inventario (se abre en otra pestaña)" class="font-bold text-[#d82f1e] underline decoration-dotted underline-offset-2 hover:decoration-solid">${label}<span class="material-symbols-outlined align-middle ml-0.5" style="font-size:14px">open_in_new</span></a>`
+      : `<b>${label}</b>`;
+    return `<div class="text-xs text-[#7d6c5c] mt-0.5">En el sistema: ${name} · código ${esc(s.code || '—')} · stock: ${stock}</div>`;
   };
   const items = (o.items || []).map((i) => `
     <tr class="border-b border-[#fff1e6]">

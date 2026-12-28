@@ -267,6 +267,20 @@ function alphaKey(name) {
 
 
 export async function mount(el) {
+  // Enlace directo a un producto: "#/inventory?buscar=<código o nombre>" abre la lista de
+  // productos con esa búsqueda puesta (lo usa Ventas Mercado Libre). El parámetro se saca
+  // de la dirección para que, al volver a entrar, no pise lo que la persona busque después.
+  try {
+    const query = location.hash.split('?')[1] || '';
+    const term = (new URLSearchParams(query).get('buscar') || '').trim();
+    if (term) {
+      state.tab = 'products';
+      state.page = 0;
+      state.selected.clear();
+      state.filters = { search: term, categories: [], brands: [], suppliers: [], channels: [], variants: [], stockBranches: [], stocks: [], stockMin: null, stockMax: null };
+      history.replaceState(null, '', location.pathname + location.search + '#/inventory');
+    }
+  } catch { /* dirección rara: se abre el inventario normal */ }
   render(el);
 }
 
@@ -501,7 +515,7 @@ async function renderProducts(container, forceReload = false) {
       <div class="flex flex-wrap gap-3 items-center">
         <div class="relative flex-1 min-w-[240px]">
           <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[#d82f1e]">search</span>
-          <input id="f-search" class="ing-input pl-10 w-full" placeholder="Buscar por nombre o código..." value="${f.search}" />
+          <input id="f-search" class="ing-input pl-10 w-full" placeholder="Buscar por nombre o código..." value="${escapeAttr(f.search)}" />
         </div>
         <button id="btn-filters" class="ing-btn-secondary text-sm" title="Mostrar/ocultar filtros">
           <span class="material-symbols-outlined align-middle text-base">tune</span> Filtrar

@@ -171,6 +171,7 @@ async function load(el) {
     kind: 'sale',
     id: s.id, number: s.number, datetime: s.datetime, branchId: s.branchId, source: s.source,
     seller: s.sellerName || '',
+    mlOrderNumber: s.mlOrderNumber || '', // N° de venta en Mercado Libre (solo ventas de ML)
     customerName: s.customer?.name || '', payments: s.payments || [],
     amount: s.total || 0,
     items: (s.items || []).map(it => ({
@@ -236,6 +237,7 @@ function filtered() {
     if (state.methods.length && !(e.payments || []).some(p => state.methods.includes(p.methodName || p.methodId))) return false;
     if (!q) return true;
     if (String(e.number).includes(q)) return true;
+    if (e.mlOrderNumber && String(e.mlOrderNumber).includes(q)) return true;
     if ((e.customerName || '').toLowerCase().includes(q)) return true;
     if ((e.seller || '').toLowerCase().includes(q)) return true;
     const items = e.kind === 'sale' ? e.items : [...(e.returnedItems || []), ...(e.takenItems || [])];
@@ -386,6 +388,10 @@ function rowHTML(e) {
     const items = (e.items || []).map(it => lineItem(it)).join('');
     detail = `
       ${items || '<div class="text-sm text-[#7d6c5c] py-1">Sin items</div>'}
+      ${e.mlOrderNumber ? `<div class="flex justify-between items-center gap-3 pt-2 mt-1 border-t border-[#fff1e6] dark:border-[#2a2018]">
+        <span class="text-xs font-black uppercase tracking-wider text-[#7d6c5c]">N° de venta en Mercado Libre</span>
+        <span class="font-bold text-[#241a0d] dark:text-[#fff1e6] select-all break-all text-right">#${escapeHtml(e.mlOrderNumber)}</span>
+      </div>` : ''}
       <div class="flex justify-between items-center pt-2 mt-1 border-t border-[#fff1e6] dark:border-[#2a2018]">
         <span class="text-xs font-black uppercase tracking-wider text-[#7d6c5c]">Vendedor</span>
         <span class="font-bold text-[#241a0d] dark:text-[#fff1e6]">${e.seller ? escapeHtml(e.seller) : '—'}</span>

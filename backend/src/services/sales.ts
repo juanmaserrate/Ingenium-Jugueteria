@@ -81,12 +81,34 @@ export async function listSales(opts: { branchId?: string; limit?: number; from?
     if (opts.from) where.datetime.gte = new Date(opts.from);
     if (opts.to) where.datetime.lt = new Date(opts.to);
   }
-  return prisma.sale.findMany({
+  const sales = await prisma.sale.findMany({
     where: Object.keys(where).length ? where : undefined,
     include: { items: true, payments: true, customer: true },
     orderBy: { datetime: 'desc' },
     take: opts.limit ?? 1000,
   });
+  return withMlOrderNumber(sales);
+}
+
+// A las ventas que vienen de Mercado Libre se les agrega el número de venta de ML (el que
+// muestra ML en "Ventas": el del carrito si fue una compra de varios productos, si no el de
+// la orden), para poder buscarla allá. Las ventas viejas sin la orden guardada usan el número
+// que quedó en offlineId ("ml_<orden>").
+async function withMlOrderNumber<T extends { id: string; source: string | null; offlineId: string | null }>(sales: T[]): Promise<Array<T & { mlOrderNumber: string | null }>> {
+  const mlIds = sales.filter((s) => s.source === 'ml').map((s) => s.id);
+  const numberBySale = new Map<string, string>();
+  for (let i = 0; i < mlIds.length; i += 5000) {
+    const rows = await prisma.mlOrderPending.findMany({
+      where: { assignedSaleId: { in: mlIds.slice(i, i + 5000) } },
+      select: { assignedSaleId: true, number: true, mlOrderId: true },
+    });
+    for (const r of rows) if (r.assignedSaleId) numberBySale.set(r.assignedSaleId, r.number || r.mlOrderId);
+  }
+  return sales.map((s) => ({
+    ...s,
+    mlOrderNumber: s.source !== 'ml' ? null
+      : numberBySale.get(s.id) ?? (s.offlineId?.startsWith('ml_') ? s.offlineId.slice(3) : null),
+  }));
 }
 
 export async function getSale(id: string) {
@@ -95,7 +117,7 @@ export async function getSale(id: string) {
     include: { items: true, payments: true, customer: true, branch: true, seller: true },
   });
   if (!sale) throw new NotFoundError('Sale', id);
-  return sale;
+  return (await withMlOrderNumber([sale]))[0];
 }
 
 function computeItemSubtotal(item: SaleItemInput): number {
