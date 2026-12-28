@@ -27,7 +27,7 @@ export type ReturnInput = {
   tnOrderId?: string | null;
 };
 
-export async function listReturns(opts: { branchId?: string; from?: string; to?: string } = {}) {
+export async function listReturns(opts: { branchId?: string; from?: string; to?: string; limit?: number } = {}) {
   const where: any = {};
   if (opts.branchId) where.branchId = opts.branchId;
   if (opts.from || opts.to) {
@@ -38,7 +38,7 @@ export async function listReturns(opts: { branchId?: string; from?: string; to?:
   return prisma.return.findMany({
     where: Object.keys(where).length ? where : undefined,
     orderBy: { datetime: 'desc' },
-    take: 1000,
+    take: opts.limit && opts.limit > 0 ? opts.limit : 1000,
   });
 }
 

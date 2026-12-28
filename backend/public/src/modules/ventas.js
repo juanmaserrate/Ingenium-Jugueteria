@@ -16,6 +16,12 @@ import { multiFilterHtml, mountMultiFilter } from '../components/multifilter.js'
 import { fetchGoalSummary, goalCardHtml, mountGoalsTab, hasUnsavedGoals } from './ventas-objetivos.js';
 
 const AR = '-03:00';
+// Tope de seguridad al pedir ventas. Antes era 2000 contando las dos sucursales y los tres
+// canales juntos: un mes cargado lo superaba y el total facturado quedaba corto (faltaban
+// las ventas más viejas del período). Si alguna vez se llega a este tope, se avisa en pantalla.
+const MAX_ROWS = 100000;
+// Filas que se dibujan de entrada; los totales siempre cuentan TODO el período.
+const PAGE = 300;
 
 const state = {
   period: 'day',      // por defecto: el día actual (todayKey abajo)
@@ -36,6 +42,8 @@ const state = {
   tab: 'historial',   // historial | objetivos (Objetivos festivos, solo admin)
   stale: false,       // entró una venta mientras se miraban los objetivos
   goal: null,         // objetivo del período que se está mirando (una sola sucursal)
+  shown: PAGE,        // cuántas filas del listado se están dibujando
+  truncated: false,   // el servidor devolvió el tope: puede faltar algo
 };
 
 export async function mount(el) {
@@ -118,11 +126,12 @@ async function load(el) {
   const { from, to } = rangeISO();
   let sales, returns, products, branches, methodsCfg;
   try {
-    const qs = new URLSearchParams({ status: 'confirmed', limit: '2000' });
-    if (from) { qs.set('from', from); qs.set('to', to); }
+    const qs = new URLSearchParams({ status: 'confirmed', limit: String(MAX_ROWS) });
+    const rqs = new URLSearchParams({ limit: String(MAX_ROWS) });
+    if (from) { qs.set('from', from); qs.set('to', to); rqs.set('from', from); rqs.set('to', to); }
     [sales, returns, products, branches, methodsCfg] = await Promise.all([
       api(`/api/sales?${qs.toString()}`),
-      api('/api/returns'),
+      api(`/api/returns?${rqs.toString()}`),
       getAll('products'),
       getAll('branches'),
       Settings.getConfig('payment_methods', []),
@@ -139,6 +148,8 @@ async function load(el) {
   }
 
   state.methodsCfg = methodsCfg || [];
+  state.truncated = (sales || []).length >= MAX_ROWS || (returns || []).length >= MAX_ROWS;
+  state.shown = PAGE;
   state.brMap = Object.fromEntries((branches || []).map(b => [b.id, b.name]));
   // variantId -> nombre legible (para el detalle de las devoluciones, que sólo guardan variantId)
   state.vName = {};
@@ -287,6 +298,7 @@ function render(el) {
       </div>
       ${state.goal ? goalCardHtml(state.goal.info, state.goal.label) : ''}
     </div>
+    ${state.truncated ? `<div class="ing-card p-3 mb-4 border border-amber-300 bg-amber-50 text-amber-900 text-sm font-bold">Atención: el período tiene demasiados movimientos y puede faltar alguno en estos totales. Elegí un período más corto.</div>` : ''}
 
     <div class="ing-card p-2.5 mb-4">
       <div class="flex flex-wrap gap-1.5 items-center">
@@ -307,10 +319,15 @@ function render(el) {
         <span class="w-6"></span><span>Fecha y hora</span><span>Método de pago</span><span class="text-right">Total</span>
       </div>
       <div id="v-rows">
-        ${list.length ? list.map(rowHTML).join('') : `
+        ${list.length ? list.slice(0, state.shown).map(rowHTML).join('') : `
           <div class="p-10 text-center text-[#7d6c5c]"><span class="material-symbols-outlined text-4xl">receipt_long</span>
             <p class="mt-2 font-bold">No hay movimientos para mostrar</p></div>`}
       </div>
+      ${list.length > state.shown ? `<div class="p-3 text-center border-t border-[#fff1e6] dark:border-[#2a2018]">
+        <div class="text-xs text-[#7d6c5c] mb-2">Se muestran los ${state.shown} movimientos más nuevos de ${list.length}. Los totales de arriba cuentan los ${list.length}.</div>
+        <button id="v-more" class="ing-btn-secondary text-sm">Mostrar ${Math.min(PAGE, list.length - state.shown)} más</button>
+        <button id="v-all" class="ing-btn-secondary text-sm ml-2">Mostrar todos</button>
+      </div>` : ''}
     </div>
   `;
 
@@ -327,7 +344,7 @@ function payLabel(e) {
 function rowHTML(e) {
   const d = new Date(e.datetime);
   const fecha = d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  const hora = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+  const hora = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const open = state.expanded.has(e.id);
   const isReturn = e.kind === 'return';
   const tag = isReturn
@@ -454,6 +471,8 @@ function wire(el) {
       { id: 'ml', name: 'Mercado Libre', count: cnt(e => e.source === 'ml') },
     ], selected: state.sources, onChange: setF('sources') });
   }
+  const more = el.querySelector('#v-more'); if (more) more.addEventListener('click', () => { state.shown += PAGE; reRender(); });
+  const allBtn = el.querySelector('#v-all'); if (allBtn) allBtn.addEventListener('click', () => { state.shown = Infinity; reRender(); });
   const q = el.querySelector('#v-q');
   if (q) {
     let tm;

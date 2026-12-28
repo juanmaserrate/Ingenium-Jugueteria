@@ -30,9 +30,9 @@ export async function returnsRoutes(app: FastifyInstance) {
   app.addHook('preHandler', app.authenticate);
 
   app.get('/returns', async (req) => {
-    const q = req.query as { branchId?: string };
+    const q = req.query as { branchId?: string; from?: string; to?: string; limit?: string };
     const branchId = req.user.role === 'admin' ? q.branchId : req.user.branchId;
-    return listReturns({ branchId });
+    return listReturns({ branchId, from: q.from, to: q.to, limit: q.limit ? parseInt(q.limit) : undefined });
   });
 
   app.post('/returns', async (req) => {

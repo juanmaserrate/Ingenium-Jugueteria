@@ -35,7 +35,9 @@ export const fmtDateShort = (d) => {
 export const fmtDateTime = (d) => {
   if (!d) return '';
   const x = d instanceof Date ? d : new Date(d);
-  return x.toLocaleString('es-AR');
+  // 24 horas: con el formato por defecto la hora salía de 12 hs y sin "a. m./p. m."
+  // (las 14:36 se leían "02:36").
+  return x.toLocaleString('es-AR', { hourCycle: 'h23' });
 };
 
 export const nowIso = () => new Date().toISOString();

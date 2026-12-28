@@ -253,6 +253,18 @@ function applyColumnFilters(sheets, filters) {
 
 const getBranches = () => api('/api/branches').catch(() => []);
 
+// Rango de fechas en hora de Argentina, igual que la pantalla Ventas: desde las 00:00 del
+// primer día hasta las 00:00 del día siguiente al último. Antes se mandaba la fecha sin zona
+// horaria y el servidor la leía en su propia hora (3 horas corrida): entraban ventas de la
+// noche anterior y quedaban afuera las de la última noche.
+const AR_TZ = '-03:00';
+const rangeStartISO = (day) => new Date(`${day}T00:00:00.000${AR_TZ}`).toISOString();
+const rangeEndISO = (day) => new Date(new Date(`${day}T00:00:00.000${AR_TZ}`).getTime() + 86400000).toISOString();
+const setRangeQs = (qs, f) => {
+  if (f.from) qs.set('from', rangeStartISO(f.from));
+  if (f.to) qs.set('to', rangeEndISO(f.to));
+};
+
 // Orígenes elegidos (POS / Tienda Nube / Mercado Libre). Con uno solo filtra el servidor;
 // con varios se traen todas y se filtra acá. Vacío = todos.
 const setSourceQs = (qs, f) => { if (f.sources?.length === 1) qs.set('source', f.sources[0]); };
@@ -263,13 +275,18 @@ const nameOf = (c) => `${c.name || ''} ${c.lastname || ''}`.trim();
 
 async function repSales(f = {}) {
   const qs = new URLSearchParams({ status: 'confirmed', limit: '100000' });
-  if (f.from) qs.set('from', f.from + 'T00:00:00');
-  if (f.to) qs.set('to', f.to + 'T23:59:59');
+  setRangeQs(qs, f);
   if (f.branchId) qs.set('branchId', f.branchId);
   setSourceQs(qs, f);
-  const [sales, employees, products, categories, branches] = await Promise.all([
+  // Devoluciones y cambios del mismo período, sucursal y origen: van al resumen para que
+  // el Excel dé el mismo total que la pantalla Ventas.
+  const rqs = new URLSearchParams({ limit: '100000' });
+  setRangeQs(rqs, f);
+  if (f.branchId) rqs.set('branchId', f.branchId);
+  const [sales, employees, products, categories, branches, returnsAll] = await Promise.all([
     api('/api/sales?' + qs.toString()).then(keepSources(f)),
     Employees.list(), Products.list(), getAll('categories'), getBranches(),
+    api('/api/returns?' + rqs.toString()),
   ]);
   const emMap = Object.fromEntries((employees || []).map(e => [e.id, nameOf(e)]));
   const catMap = Object.fromEntries((categories || []).map(c => [c.id, c.name]));
@@ -312,9 +329,45 @@ async function repSales(f = {}) {
     const t = header.reduce((a, r) => { a.Items += r.Items; a.Importe = round2(a.Importe + r.Importe); a.Costo = round2(a.Costo + r.Costo); a.Ganancia = round2(a.Ganancia + r.Ganancia); a.Total = round2(a.Total + (Number(r.Total) || 0)); return a; }, { Items: 0, Importe: 0, Costo: 0, Ganancia: 0, Total: 0 });
     header.push({ Numero: 'TOTAL', Fecha: '', Sucursal: '', Cliente: '', Vendedor: '', Origen: '', Items: t.Items, Importe: t.Importe, Costo: t.Costo, Ganancia: t.Ganancia, 'Margen %': t.Importe ? round2((t.Ganancia / t.Importe) * 100) : 0, Total: t.Total, Pagos: '' });
   }
-  return saveXLSX('reporte_ventas.xlsx', [
-    { name: 'Ventas', rows: header }, { name: 'Detalle items', rows: details },
-  ]);
+  // Resumen con la MISMA cuenta que la pantalla Ventas (total facturado, devuelto y neto).
+  // No se arma si se filtra por proveedor o por columnas: ahí el archivo trae solo una parte.
+  const t0 = f.from ? new Date(rangeStartISO(f.from)).getTime() : -Infinity;
+  const t1 = f.to ? new Date(rangeEndISO(f.to)).getTime() : Infinity;
+  const rets = (returnsAll || []).filter((r) => {
+    const t = new Date(r.datetime).getTime();
+    return t >= t0 && t < t1 && (!f.branchId || r.branchId === f.branchId)
+      && (!f.sources?.length || f.sources.includes(r.source || 'pos'));
+  });
+  const sheets = [{ name: 'Ventas', rows: header }, { name: 'Detalle items', rows: details }];
+  if (!f.supplierIds?.length && !wantColumnFilter && ((sales || []).length || rets.length)) {
+    const nVentas = (sales || []).length;
+    const totalVentas = round2((sales || []).reduce((n, s) => n + (Number(s.total) || 0), 0));
+    let cobrado = 0, nCobrado = 0, devuelto = 0, nDevuelto = 0;
+    for (const r of rets) {
+      const inv = round2((Number(r.takenTotal) || 0) - (Number(r.returnedTotal) || 0));
+      if (inv > 0) { cobrado = round2(cobrado + inv); nCobrado++; }
+      else if (inv < 0) { devuelto = round2(devuelto - inv); nDevuelto++; }
+    }
+    const facturado = round2(totalVentas + cobrado);
+    const resumen = [
+      { Concepto: 'Período', Cantidad: '', Importe: '', Aclaracion: `${f.from || 'desde el inicio'} a ${f.to || 'hoy'} (hora de Argentina)` },
+      { Concepto: 'Ventas', Cantidad: nVentas, Importe: totalVentas, Aclaracion: 'Ventas reales: no cuenta las anuladas ni las canceladas de Mercado Libre o Tienda Nube' },
+      { Concepto: 'Cambios en los que el cliente pagó una diferencia', Cantidad: nCobrado, Importe: cobrado, Aclaracion: 'Lo que pagó de más al cambiar un producto' },
+      { Concepto: 'TOTAL FACTURADO', Cantidad: '', Importe: facturado, Aclaracion: 'Es el mismo número que muestra la pantalla Ventas' },
+      { Concepto: 'Devuelto al cliente', Cantidad: nDevuelto, Importe: -devuelto, Aclaracion: 'Plata o vale que se le devolvió en devoluciones y cambios' },
+      { Concepto: 'NETO', Cantidad: '', Importe: round2(facturado - devuelto), Aclaracion: 'Total facturado menos lo devuelto' },
+      { Concepto: 'Devoluciones y cambios del período', Cantidad: rets.length, Importe: '', Aclaracion: 'Detalle en la hoja "Devoluciones y cambios"' },
+    ];
+    const devRows = rets.map((r) => ({
+      Numero: r.number, Fecha: fmtDateTime(r.datetime), Sucursal: brMap[r.branchId] || r.branchId,
+      Devuelve: Number(r.returnedTotal) || 0, Lleva: Number(r.takenTotal) || 0,
+      'Diferencia (+ pagó el cliente / - se le devolvió)': round2((Number(r.takenTotal) || 0) - (Number(r.returnedTotal) || 0)),
+      Motivo: r.reason || '',
+    }));
+    sheets.unshift({ name: 'Resumen', rows: resumen });
+    sheets.push({ name: 'Devoluciones y cambios', rows: devRows });
+  }
+  return saveXLSX('reporte_ventas.xlsx', sheets);
 }
 
 // ---------- Reportes agrupados de ventas (período mensual/anual) ----------
@@ -326,8 +379,7 @@ const saleCost = (s) => round2((s.items || []).reduce((n, it) => n + (it.costSna
 // Trae ventas (con filtros) + mapas de variante→producto/rubro/proveedor y de cliente/sucursal.
 async function salesContext(f = {}) {
   const qs = new URLSearchParams({ status: 'confirmed', limit: '100000' });
-  if (f.from) qs.set('from', f.from + 'T00:00:00');
-  if (f.to) qs.set('to', f.to + 'T23:59:59');
+  setRangeQs(qs, f);
   if (f.branchId) qs.set('branchId', f.branchId);
   setSourceQs(qs, f);
   const [sales, customers, products, categories, suppliers, branches] = await Promise.all([
@@ -828,8 +880,7 @@ function pickFilters(fields = [], title = 'Filtros del reporte') {
 async function repByCustomer(f = {}) {
   // Query de ventas con los filtros. 'to' incluye el día entero.
   const qs = new URLSearchParams({ status: 'confirmed', limit: '100000' });
-  if (f.from) qs.set('from', f.from + 'T00:00:00');
-  if (f.to) qs.set('to', f.to + 'T23:59:59');
+  setRangeQs(qs, f);
   if (f.branchId) qs.set('branchId', f.branchId);
   setSourceQs(qs, f);
   const [sales, customers, products, categories, branches] = await Promise.all([
