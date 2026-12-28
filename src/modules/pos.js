@@ -755,13 +755,13 @@ async function openCobroModal(root) {
           <span class="font-black text-3xl text-[#d82f1e]">${money(totals.total)}</span>
         </div>`}
         <div>
-          <div class="flex items-center justify-between mb-1">
-            <div class="text-xs font-bold text-[#7d6c5c] uppercase">Formas de pago (podés combinar)</div>
-            <button type="button" data-add class="text-xs font-bold text-[#d82f1e] flex items-center gap-1"><span class="material-symbols-outlined text-sm">add</span> Agregar</button>
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-sm font-bold text-[#7d6c5c] uppercase">Formas de pago (podés combinar)</div>
+            <button type="button" data-add class="text-sm font-bold text-[#d82f1e] flex items-center gap-1"><span class="material-symbols-outlined text-base">add</span> Agregar</button>
           </div>
-          <div class="space-y-2">${sale.payments.map((p, i) => payRow(p, i)).join('')}</div>
-          <div class="mt-2 text-sm flex justify-between"><span class="text-[#7d6c5c]">Pagado ${money(paid)}</span>${estado}</div>
-          ${reg.length === 2 ? `<div class="text-[11px] text-[#7d6c5c] mt-1">Escribí el monto de uno y el otro se completa solo.</div>` : ''}
+          <div class="space-y-3">${sale.payments.map((p, i) => payRow(p, i, true)).join('')}</div>
+          <div class="mt-3 text-base flex justify-between"><span class="text-[#7d6c5c]">Pagado ${money(paid)}</span>${estado}</div>
+          ${reg.length === 2 ? `<div class="text-xs text-[#7d6c5c] mt-1">Escribí el monto de uno y el otro se completa solo.</div>` : ''}
         </div>
         ${senaLeft > 0 ? `
         <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-3">
@@ -793,8 +793,8 @@ async function openCobroModal(root) {
             <button type="button" data-multi-yes class="flex-1 ing-btn-primary text-sm flex items-center justify-center gap-1"><span class="material-symbols-outlined text-base">check_circle</span> Sí, cobrar</button>
           </div>
         </div>` : `
-        <button type="button" data-cobrar ${canConfirm ? '' : 'disabled'} class="w-full ing-btn-primary text-base py-3 flex items-center justify-center gap-2 ${canConfirm ? '' : 'opacity-50 cursor-not-allowed'}">
-          <span class="material-symbols-outlined">check_circle</span> Cobrar y confirmar venta
+        <button type="button" data-cobrar ${canConfirm ? '' : 'disabled'} class="w-full ing-btn-primary !text-xl !py-4 flex items-center justify-center gap-2 ${canConfirm ? '' : 'opacity-50 cursor-not-allowed'}">
+          <span class="material-symbols-outlined !text-3xl">check_circle</span> Cobrar y confirmar venta
         </button>`}
       </div>
       </div>`;
@@ -904,8 +904,24 @@ function needsPromo(p) {
 }
 
 // Promos del medio como botones visibles (antes era un desplegable que pasaba desapercibido).
-function promoChipsHtml(p, i, promos) {
+// big = modal de cobro: grilla de botones del mismo tamaño, texto centrado (nombre + detalle).
+function promoChipsHtml(p, i, promos, big = false) {
   const pending = needsPromo(p);
+  if (big) {
+    const detail = (pr) => [Number(pr.installments) > 1 ? `${pr.installments} cuotas` : '', Number(pr.discount_pct) > 0 ? `${pr.discount_pct}% desc` : ''].filter(Boolean).join(' · ');
+    const card = (id, name, sub, on) => `<button type="button" data-pay-promo="${i}" data-promo="${escapeHtml(id)}" aria-pressed="${on}" class="min-h-[64px] px-2 py-2 rounded-xl border-2 flex flex-col items-center justify-center text-center gap-0.5 transition-all ${on ? 'bg-[#d82f1e] border-[#d82f1e] text-white' : 'bg-white dark:bg-[#1f1712] border-[#f5dfca] dark:border-[#3a2e24] text-[#241a0d] dark:text-[#fff1e6] hover:border-[#d82f1e]'}">
+        <span class="text-base font-black leading-tight">${name}</span>
+        ${sub ? `<span class="text-xs font-bold leading-tight ${on ? 'text-white/90' : 'text-[#7d6c5c]'}">${sub}</span>` : ''}
+      </button>`;
+    return `
+      <div class="rounded-xl p-3 ${pending ? 'bg-amber-50 dark:bg-[#3a2a12] border border-amber-300 dark:border-amber-700' : 'bg-[#fff8f4] dark:bg-[#2a2018]'}">
+        <div class="text-sm font-bold uppercase text-center ${pending ? 'text-amber-900 dark:text-amber-200' : 'text-[#7d6c5c]'}">¿Con qué promo se paga?${pending ? ' Elegí una' : ''}</div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2">
+          ${card('', 'Sin promo', '', !p.promo_id && !!p.promo_set)}
+          ${promos.map(pr => card(pr.id, escapeHtml(pr.name), detail(pr), p.promo_id === pr.id)).join('')}
+        </div>
+      </div>`;
+  }
   const chip = (id, text, on) => `<button type="button" data-pay-promo="${i}" data-promo="${escapeHtml(id)}" class="px-2.5 py-1 rounded-full border-2 text-xs font-bold leading-tight text-left transition-all ${on ? 'bg-[#d82f1e] border-[#d82f1e] text-white' : 'border-[#f5dfca] dark:border-[#3a2e24] text-[#241a0d] dark:text-[#fff1e6] hover:border-[#d82f1e]'}">${text}</button>`;
   const desc = (pr) => `${escapeHtml(pr.name)}${Number(pr.installments) > 1 ? ` · ${pr.installments} cuotas` : ''}${Number(pr.discount_pct) > 0 ? ` · ${pr.discount_pct}% desc` : ''}`;
   return `
@@ -932,7 +948,7 @@ function wirePromoChips(scope, sale, after) {
 // Selector de forma de pago CON LOGOS (un <select> no puede mostrar imágenes). Por debajo
 // mantiene un <select data-pay-method> oculto: al elegir se le cambia el valor y se dispara
 // 'change', así el resto del código (renderCart / modal de cobro) sigue igual.
-function methodPickerHtml(p, i) {
+function methodPickerHtml(p, i, big = false) {
   const methods = state.paymentMethods || [];
   const cur = methods.find(m => m.id === p.method_id) || null;
   const label = (m) => `${escapeHtml(m.name)}${m.surcharge_pct ? ` <span class="text-[10px] text-orange-700">(+${m.surcharge_pct}%)</span>` : ''}`;
@@ -942,9 +958,9 @@ function methodPickerHtml(p, i) {
         <option value="" ${!p.method_id ? 'selected' : ''}></option>
         ${methods.map(m => `<option value="${escapeHtml(m.id)}" ${p.method_id === m.id ? 'selected' : ''}></option>`).join('')}
       </select>
-      <button type="button" data-pm-toggle class="ing-input w-full flex items-center gap-2 text-left !py-1.5 ${cur ? '' : '!border-[#d82f1e]'}">
-        ${cur ? `${payLogoHtml(cur, { size: 26, w: 44, rounded: 6 })}<span class="flex-1 truncate font-bold text-sm">${label(cur)}</span>`
-              : `<span class="material-symbols-outlined text-[#d82f1e]">touch_app</span><span class="flex-1 text-sm text-[#7d6c5c]">Elegí la forma de pago</span>`}
+      <button type="button" data-pm-toggle class="ing-input w-full flex items-center gap-2 text-left ${big ? '!py-2.5 min-h-[56px]' : '!py-1.5'} ${cur ? '' : '!border-[#d82f1e]'}">
+        ${cur ? `${payLogoHtml(cur, big ? { size: 34, w: 58, rounded: 8 } : { size: 26, w: 44, rounded: 6 })}<span class="flex-1 truncate font-bold ${big ? 'text-lg' : 'text-sm'}">${label(cur)}</span>`
+              : `<span class="material-symbols-outlined text-[#d82f1e]">touch_app</span><span class="flex-1 ${big ? 'text-base' : 'text-sm'} text-[#7d6c5c]">Elegí la forma de pago</span>`}
         <span class="material-symbols-outlined text-base text-[#7d6c5c]">expand_more</span>
       </button>
       <div data-pm-panel class="hidden absolute left-0 right-0 top-full mt-1 z-50 bg-white dark:bg-[#1f1712] border border-[#f5dfca] rounded-xl shadow-xl p-1.5 grid grid-cols-1 gap-0.5 max-h-80 overflow-y-auto">
@@ -981,7 +997,8 @@ function wireMethodPickers(scope) {
   }
 }
 
-function payRow(p, i) {
+// big = modal de cobro (todo más grande); sin big = panel lateral del carrito.
+function payRow(p, i, big = false) {
   // Pago con VALE (nota de crédito): medio fijo, monto no editable.
   if (p.method_id === 'credit_note') {
     return `
@@ -1009,17 +1026,17 @@ function payRow(p, i) {
   const promo = p.promo_id ? findPromoById(p.promo_id) : null;
   const { disc, capped } = promoCustomerDiscount(p.amount, promo);
   return `
-    <div class="space-y-1">
-      <div class="flex gap-2 items-center">
-        ${methodPickerHtml(p, i)}
-        <input data-pay-amount="${i}" type="number" step="0.01" min="0" value="${p.amount || 0}" class="ing-input w-28 text-right font-bold" />
-        <button data-pay-remove="${i}" class="w-8 h-8 rounded-md text-[#7d6c5c] hover:bg-red-50 hover:text-red-600 flex items-center justify-center">
-          <span class="material-symbols-outlined text-base">close</span>
+    <div class="${big ? 'space-y-2' : 'space-y-1'}">
+      <div class="flex ${big ? 'gap-3' : 'gap-2'} items-center">
+        ${methodPickerHtml(p, i, big)}
+        <input data-pay-amount="${i}" type="number" step="0.01" min="0" value="${p.amount || 0}" class="ing-input ${big ? 'w-36 shrink-0 min-h-[56px] !text-2xl' : 'w-28'} text-right font-bold" />
+        <button data-pay-remove="${i}" title="Quitar" class="${big ? 'w-11 h-11' : 'w-8 h-8'} rounded-md text-[#7d6c5c] hover:bg-red-50 hover:text-red-600 flex items-center justify-center">
+          <span class="material-symbols-outlined ${big ? 'text-2xl' : 'text-base'}">close</span>
         </button>
       </div>
-      ${promos.length ? promoChipsHtml(p, i, promos) : ''}
+      ${promos.length ? promoChipsHtml(p, i, promos, big) : ''}
       ${disc > 0 ? `
-      <div class="text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-md px-2 py-1.5 flex items-start gap-1">
+      <div class="${big ? 'text-sm rounded-xl px-3 py-2' : 'text-xs rounded-md px-2 py-1.5'} bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-start gap-1">
         <span class="material-symbols-outlined text-sm leading-none mt-0.5">info</span>
         <span>El cliente recibe <b>${money(disc)}</b> de descuento de su banco${capped ? ` (tope ${money(promo.tope_amount)})` : ''} → pagaría <b>${money(round2((Number(p.amount) || 0) - disc))}</b> en su resumen. No cambia lo que cobrás (${money(p.amount || 0)}).</span>
       </div>` : ''}
