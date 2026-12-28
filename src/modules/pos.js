@@ -643,7 +643,7 @@ function promoCustomerDiscount(amount, promo) {
 // Casi a pantalla completa: a la izquierda los medios (y "Usar vale"), a la derecha el total,
 // los montos y el botón de cobrar. En pantallas angostas las dos partes se apilan.
 // Pregunta la(s) forma(s) de pago (permite mixto), sin efectivo por defecto, y recién
-// al "Cobrar y confirmar" ejecuta la venta.
+// al "Confirmar venta" ejecuta la venta.
 // Señas: una seña cubre como máximo lo que falta pagar. Si es MAYOR que la venta, se aplica
 // solo lo necesario y el resto queda como sobrante a devolverle al cliente (sena_left).
 // Los vales se respetan primero; las señas se reparten en el orden en que se agregaron.
@@ -794,7 +794,7 @@ async function openCobroModal(root) {
           </div>
         </div>` : `
         <button type="button" data-cobrar ${canConfirm ? '' : 'disabled'} class="w-full ing-btn-primary !text-xl !py-4 flex items-center justify-center gap-2 ${canConfirm ? '' : 'opacity-50 cursor-not-allowed'}">
-          <span class="material-symbols-outlined !text-3xl">check_circle</span> Cobrar y confirmar venta
+          <span class="material-symbols-outlined !text-3xl">check_circle</span> Confirmar venta
         </button>`}
       </div>
       </div>`;
