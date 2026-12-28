@@ -3,6 +3,7 @@
 import { api, ApiError } from '../core/api.js';
 import { toast } from '../core/notifications.js';
 import { activeBranchId } from '../core/auth.js';
+import { thumbBox, loadThumbs } from '../core/thumbs.js';
 
 // Escapa texto antes de meterlo en innerHTML. Los nombres/emails vienen del checkout
 // de Tienda Nube (comprador anónimo), así que hay que tratarlos como no confiables.
@@ -29,6 +30,7 @@ export async function mount(el) {
         return;
       }
       listEl.innerHTML = orders.map((o) => renderOrder(o, branches)).join('');
+      loadThumbs(listEl); // fotos de los productos (tocarlas las abre en grande)
       listEl.querySelectorAll('.btn-assign').forEach((btn) => {
         btn.addEventListener('click', async (e) => {
           const id = btn.dataset.id;
@@ -92,7 +94,10 @@ function renderOrder(o, branches) {
     .map(
       (i) => `
     <tr class="border-b border-[#fff1e6]">
-      <td class="py-1 px-2 text-sm">${esc(i.productName)}${i.variantName ? ' / ' + esc(i.variantName) : ''}${systemLine(i)}</td>
+      <td class="py-1 px-2 text-sm"><div class="flex items-start gap-3">
+        ${thumbBox('v', i.system?.variantId || '', { size: 'w-14 h-14', zoom: true, title: `${i.productName || ''}${i.variantName ? ' / ' + i.variantName : ''}` })}
+        <div class="min-w-0">${esc(i.productName)}${i.variantName ? ' / ' + esc(i.variantName) : ''}${systemLine(i)}</div>
+      </div></td>
       <td class="py-1 px-2 text-sm text-center">${Number(i.qty)}</td>
       <td class="py-1 px-2 text-sm text-right">$${Number(i.unitPrice).toFixed(2)}</td>
     </tr>

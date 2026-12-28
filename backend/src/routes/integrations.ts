@@ -525,7 +525,7 @@ export async function integrationsRoutes(app: FastifyInstance) {
         if (!ids.length) return list;
         const maps = await prisma.variantTnMapping.findMany({
           where: { tnVariantId: { in: ids } },
-          select: { tnVariantId: true, variant: { select: { name: true, product: { select: { name: true, code: true, _count: { select: { variants: true } } } }, stocks: { select: { branchId: true, qty: true } } } } },
+          select: { tnVariantId: true, variant: { select: { id: true, name: true, product: { select: { name: true, code: true, _count: { select: { variants: true } } } }, stocks: { select: { branchId: true, qty: true } } } } },
         });
         const byTn = new Map(maps.map((m) => [m.tnVariantId, m.variant]));
         return list.map((o) => ({
@@ -535,6 +535,7 @@ export async function integrationsRoutes(app: FastifyInstance) {
             return {
               ...i,
               system: v ? {
+                variantId: v.id, // para mostrar la foto del producto (thumbs por variante)
                 name: v.product.name, code: v.product.code,
                 variant: v.product._count.variants > 1 ? v.name : null,
                 stock: Object.fromEntries(v.stocks.map((s) => [s.branchId, s.qty])),
