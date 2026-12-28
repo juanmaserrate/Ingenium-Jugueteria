@@ -438,7 +438,7 @@ function renderCart(root) {
   } else {
     container.innerHTML = `
       <div class="ing-card overflow-hidden">
-        <div class="grid grid-cols-[40px_1fr_120px_150px_90px_150px_40px] gap-3 px-4 py-2 bg-[#fff8f4] text-xs font-bold text-[#7d6c5c] uppercase">
+        <div class="grid grid-cols-[48px_1fr_120px_140px_90px_140px_40px] gap-3 px-4 py-2 bg-[#fff8f4] text-xs font-bold text-[#7d6c5c] uppercase">
           <div>#</div><div>Producto</div><div class="text-center">Cant.</div><div class="text-right">Precio</div><div class="text-center">Dto %</div><div class="text-right">Subtotal</div><div></div>
         </div>
         <div class="divide-y divide-[#fff1e6]">
@@ -460,14 +460,14 @@ function renderCart(root) {
 
 function cartRow(it, i) {
   return `
-    <div class="grid grid-cols-[40px_1fr_120px_150px_90px_150px_40px] gap-3 px-4 py-2 items-center hover:bg-[#fff8f4]">
-      <div class="text-xs font-bold text-[#7d6c5c]">${i + 1}</div>
-      <div class="min-w-0 flex items-center gap-3">
-        ${thumbBox('p', it.manual ? '' : it.product_id, { size: 'w-14 h-14' })}
-        <div class="min-w-0">
-          <div class="font-bold text-sm text-[#241a0d] break-words leading-tight">${it.name}</div>
-          <div class="text-[10px] text-[#7d6c5c] font-mono break-all">${it.code || ''}</div>
-        </div>
+    <div class="grid grid-cols-[48px_1fr_120px_140px_90px_140px_40px] gap-3 px-4 py-2 items-center hover:bg-[#fff8f4]">
+      <div class="relative w-12 h-12">
+        ${thumbBox('p', it.manual ? '' : it.product_id)}
+        <span class="absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#241a0d] text-white text-[10px] font-bold flex items-center justify-center border border-white">${i + 1}</span>
+      </div>
+      <div class="min-w-0">
+        <div class="font-bold text-sm text-[#241a0d] break-words leading-tight">${it.name}</div>
+        <div class="text-[10px] text-[#7d6c5c] font-mono break-all">${it.code || ''}</div>
       </div>
       <div class="flex items-center justify-center gap-1">
         <button data-item-qty-minus="${i}" class="w-8 h-8 rounded-md bg-[#fff1e6] text-[#7d6c5c] hover:bg-[#d82f1e] hover:text-white flex items-center justify-center font-bold">−</button>
