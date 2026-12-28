@@ -210,7 +210,7 @@ function render(el) {
   el.innerHTML = `
     <div class="mb-4 flex items-center justify-between gap-4">
       <div>
-        <h1 class="text-3xl font-black text-[#241a0d]">Ventas</h1>
+        <h1 class="text-3xl font-black text-[#241a0d]">POS <span class="text-lg font-bold text-[#7d6c5c]">(Point Of Sale)</span></h1>
       </div>
       <div class="flex items-center gap-2">
         <button id="pos-sena" class="ing-btn-secondary flex items-center gap-2 !border-indigo-300 !text-indigo-700" title="Apartar los productos del carrito para el cliente cobrando una seña">
