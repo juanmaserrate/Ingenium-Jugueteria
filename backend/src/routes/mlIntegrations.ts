@@ -16,7 +16,7 @@ import { ValidationError } from '../utils/errors.js';
 import { applyStoreTermsToItem, linkedItemIds } from '../mercadolibre/terms.js';
 import { listCategoryMap, suggestForCategory, setCategoryMap, suggestFromListings, requiredListAttrs, setCategoryDefaultAttrs } from '../mercadolibre/categoryMap.js';
 import { isHistoricalOrder } from '../services/pendingMath.js';
-import { listQuestions, countUnanswered, answerQuestion } from '../mercadolibre/questions.js';
+import { listQuestions, countUnanswered, answerQuestion, deleteQuestions } from '../mercadolibre/questions.js';
 import { flexSchedule } from '../mercadolibre/questionsPure.js';
 import { massStatus, massList, massStop, startAnalysis, startPublish, startPublishChosen, setSchedule, cancelSchedule, pricePreview } from '../mercadolibre/massPublish.js';
 import { profitSample } from '../mercadolibre/profit.js';
@@ -997,6 +997,18 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       } catch (err: any) {
         if (err instanceof ValidationError) throw err;
         return reply.status(502).send({ error: 'ml_answer_failed', details: mlError(err) });
+      }
+    });
+
+    // Elimina en ML preguntas sin responder (una o todas las que se ven en pantalla). Se
+    // mandan los ids que el operador tiene a la vista: no se borra nada que no haya visto.
+    r.post('/ml-questions/delete', adminOnly, async (req, reply) => {
+      const { ids } = z.object({ ids: z.array(z.string().regex(/^\d+$/)).min(1).max(50) }).parse(req.body ?? {});
+      try {
+        return await deleteQuestions(ids);
+      } catch (err: any) {
+        if (err instanceof ValidationError) throw err;
+        return reply.status(502).send({ error: 'ml_question_delete_failed', details: mlError(err) });
       }
     });
 

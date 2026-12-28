@@ -79,7 +79,14 @@ export async function mount(el) {
         return;
       }
       const more = res.total > qs.length ? `<p class="text-center text-xs text-[#7d6c5c]">Se muestran las ${qs.length} más nuevas de ${res.total}.</p>` : '';
-      listEl.innerHTML = qs.map((q) => renderQuestion(q, state.drafts.get(q.id) || '')).join('') + more;
+      // Limpiar: eliminar en Mercado Libre las preguntas sin responder que se ven acá, todas juntas.
+      const clearAll = tab === 'UNANSWERED' && isAdmin() ? `
+        <div class="flex items-center justify-between gap-3 flex-wrap bg-white border border-[#fff1e6] rounded-2xl p-4">
+          <div class="text-sm text-[#7d6c5c]">¿No vas a responder ${qs.length === 1 ? 'esta pregunta' : `estas ${qs.length} preguntas`}? Podés eliminar${qs.length === 1 ? 'la' : 'las'} de Mercado Libre desde acá.</div>
+          <button id="btn-del-all" class="px-4 py-2 bg-[#241a0d] text-white rounded-xl font-bold text-sm whitespace-nowrap disabled:opacity-60">${qs.length === 1 ? 'Eliminar la pregunta' : `Eliminar las ${qs.length} preguntas`}</button>
+        </div>` : '';
+      state.shownIds = tab === 'UNANSWERED' ? qs.map((q) => String(q.id)) : [];
+      listEl.innerHTML = clearAll + qs.map((q) => renderQuestion(q, state.drafts.get(q.id) || '')).join('') + more;
       bind();
     } catch (err) {
       if (tab !== state.tab) return;
@@ -123,6 +130,45 @@ export async function mount(el) {
       t.addEventListener('input', upd); upd();
     });
     listEl.querySelectorAll('.btn-answer').forEach((btn) => btn.addEventListener('click', () => send(btn.dataset.id)));
+    listEl.querySelectorAll('.btn-del-q').forEach((btn) => btn.addEventListener('click', () => {
+      if (!confirm('¿Eliminar esta pregunta en Mercado Libre?\n\nSe borra de la publicación y el comprador se queda sin respuesta. No se puede deshacer.')) return;
+      remove([btn.dataset.id], btn);
+    }));
+    listEl.querySelector('#btn-del-all')?.addEventListener('click', (ev) => {
+      const ids = state.shownIds || [];
+      if (!ids.length) return;
+      const written = ids.filter((id) => (listEl.querySelector(`textarea[data-id="${id}"]`)?.value || '').trim()).length;
+      const warn = written ? `\n\nOjo: en ${written === 1 ? 'una' : written} de ellas tenés una respuesta escrita sin enviar, que se pierde.` : '';
+      if (!confirm(`¿Eliminar en Mercado Libre ${ids.length === 1 ? 'la pregunta' : `las ${ids.length} preguntas`} sin responder que se ven acá?\n\nSe borran de las publicaciones y los compradores se quedan sin respuesta. No se puede deshacer.${warn}`)) return;
+      remove(ids, ev.currentTarget);
+    });
+  }
+
+  // Elimina preguntas en Mercado Libre (una, o todas las que están a la vista).
+  async function remove(ids, btn) {
+    if (state.sending.size) return;
+    ids.forEach((id) => state.sending.add(id));
+    const label = btn.textContent;
+    listEl.querySelectorAll('.btn-del-q, #btn-del-all, .btn-answer').forEach((b) => { b.disabled = true; });
+    btn.textContent = 'Eliminando...';
+    try {
+      const r = await api('/api/ml-questions/delete', { method: 'POST', body: { ids } });
+      ids.forEach((id) => state.drafts.delete(id));
+      // Se vacían las respuestas a medio escribir de las eliminadas: si no, el refresco las guarda de nuevo.
+      ids.forEach((id) => { const t = listEl.querySelector(`textarea[data-id="${id}"]`); if (t) t.value = ''; });
+      const failed = (r.failed || []).length;
+      if (failed) toast(`Se eliminaron ${r.deleted}. ${failed} no se pudieron eliminar: ${r.failed[0].message}`, 'warning');
+      else if (r.deleted) toast(r.deleted === 1 ? 'Pregunta eliminada en Mercado Libre' : `${r.deleted} preguntas eliminadas en Mercado Libre`, 'success');
+      else toast('No había nada para eliminar: ya estaban respondidas o borradas', 'info');
+    } catch (err) {
+      const d = err.details || {};
+      toast(`No se pudo eliminar: ${d.message || err.message}`, 'error');
+      btn.textContent = label;
+    } finally {
+      state.sending.clear();
+      document.activeElement?.blur?.();
+      await refresh();
+    }
   }
 
   async function send(id) {
@@ -199,7 +245,10 @@ function renderQuestion(q, draft) {
           <textarea data-id="${esc(q.id)}" rows="3" maxlength="${MAX}" class="w-full px-3 py-2 rounded-xl border border-[#e3ceba] focus:border-[#d82f1e] outline-none text-sm" placeholder="Escribí la respuesta. Se publica en Mercado Libre y no se puede editar después.">${esc(draft)}</textarea>
           <div class="flex items-center justify-between gap-3">
             <span data-count="${esc(q.id)}" class="text-xs text-[#7d6c5c]">0 / ${MAX}</span>
-            <button data-id="${esc(q.id)}" class="btn-answer px-5 py-2 bg-[#d82f1e] text-white rounded-xl font-bold text-sm disabled:opacity-60">Responder</button>
+            <div class="flex items-center gap-2">
+              ${isAdmin() ? `<button data-id="${esc(q.id)}" class="btn-del-q px-3 py-2 bg-gray-100 text-[#241a0d] rounded-xl font-bold text-sm disabled:opacity-60" title="Borra la pregunta en Mercado Libre sin responderla">Eliminar</button>` : ''}
+              <button data-id="${esc(q.id)}" class="btn-answer px-5 py-2 bg-[#d82f1e] text-white rounded-xl font-bold text-sm disabled:opacity-60">Responder</button>
+            </div>
           </div>
         </div>`}
     </div>`;

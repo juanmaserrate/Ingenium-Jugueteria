@@ -135,6 +135,28 @@ export async function countUnanswered(): Promise<number> {
   return countCache!.n;
 }
 
+// Elimina en Mercado Libre preguntas SIN RESPONDER (la pregunta deja de verse en la
+// publicación; no se puede deshacer). Solo se borran las que se piden, una por una, y antes
+// se relee cada una: si mientras tanto alguien la respondió, o ya no está, se saltea.
+export async function deleteQuestions(ids: string[]) {
+  const ml = await requireMlClient();
+  const seller = await sellerId();
+  const out = { deleted: 0, skipped: 0, failed: [] as Array<{ id: string; message: string }> };
+  for (const id of [...new Set(ids)]) {
+    try {
+      const q: any = await ml.getQuestion(id);
+      if (String(q?.seller_id ?? '') !== seller || String(q?.status ?? '').toUpperCase() !== 'UNANSWERED') { out.skipped++; continue; }
+      await ml.deleteQuestion(id);
+      out.deleted++;
+    } catch (err: any) {
+      if (err?.response?.status === 404) { out.skipped++; continue; }
+      out.failed.push({ id, message: String(err?.response?.data?.message ?? err?.message ?? 'Error de Mercado Libre').slice(0, 200) });
+    }
+  }
+  invalidateQuestionsCount();
+  return out;
+}
+
 // Publica la respuesta en Mercado Libre. Una pregunta se responde UNA sola vez (ML no deja
 // editar la respuesta), así que el texto se valida antes de mandarlo.
 export async function answerQuestion(questionId: string, rawText: string) {

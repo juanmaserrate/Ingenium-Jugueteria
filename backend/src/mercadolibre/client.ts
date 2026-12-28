@@ -158,6 +158,8 @@ export class MlClient {
   // --- Preguntas de compradores (pre-venta) ---
   searchQuestions(params: Record<string, any>) { return this.req({ method: 'get', url: '/questions/search', params }); }
   getQuestion(questionId: string) { return this.req({ method: 'get', url: `/questions/${questionId}`, params: { api_version: 4 } }); }
+  // Borra la pregunta en ML (deja de verse en la publicación). No se puede deshacer.
+  deleteQuestion(questionId: string) { return this.req({ method: 'delete', url: `/questions/${questionId}` }); }
   answerQuestion(questionId: string, text: string) {
     return this.req({ method: 'post', url: '/answers', data: { question_id: Number(questionId), text } });
   }
