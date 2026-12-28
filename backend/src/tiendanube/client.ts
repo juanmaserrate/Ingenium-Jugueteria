@@ -81,6 +81,11 @@ export class TnClient {
     return this.http.delete(`/products/${tnProductId}/images/${tnImageId}`).then((r) => r.data);
   }
 
+  // Datos de la tienda (dominios, nombre). Solo lectura.
+  getStore() {
+    return this.http.get('/store').then((r) => r.data);
+  }
+
   // --- Orders ---
   getOrder(tnOrderId: string | number) {
     return this.http.get(`/orders/${tnOrderId}`).then((r) => r.data);

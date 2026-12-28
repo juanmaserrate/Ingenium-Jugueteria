@@ -153,10 +153,12 @@ async function load(el) {
   state.brMap = Object.fromEntries((branches || []).map(b => [b.id, b.name]));
   // variantId -> nombre legible (para el detalle de las devoluciones, que sólo guardan variantId)
   state.vName = {};
+  state.vProd = {}; // variantId -> productId (para la foto de cada producto)
   for (const p of (products || [])) {
     for (const v of (p.variants || [])) {
       const suf = v.name && v.name !== 'default' ? ` · ${v.name}` : '';
       state.vName[v.id] = `${p.name}${suf}`;
+      state.vProd[v.id] = p.id;
     }
   }
 
@@ -173,10 +175,12 @@ async function load(el) {
     seller: s.sellerName || '',
     mlOrderNumber: s.mlOrderNumber || '', // N° de venta en Mercado Libre (solo ventas de ML)
     tnOrderNumber: s.tnOrderNumber || '', // N° de orden en Tienda Nube (solo ventas de TN)
+    mlOrderUrl: s.mlOrderUrl || '', tnOrderUrl: s.tnOrderUrl || '', // para abrir la venta en su canal
     customerName: s.customer?.name || '', payments: s.payments || [],
     amount: s.total || 0,
     items: (s.items || []).map(it => ({
       name: `${it.productNameSnap}${it.variantNameSnap && it.variantNameSnap !== 'default' ? ` · ${it.variantNameSnap}` : ''}`,
+      productId: state.vProd[it.variantId] || '',
       qty: it.qty, unitPrice: it.unitPrice, subtotal: it.subtotal,
     })),
     raw: s,
@@ -188,8 +192,8 @@ async function load(el) {
     customerName: '', payments: r.payments || [],
     amount: -(r.returnedTotal || 0), // negativo: descuenta del facturado
     returnedTotal: r.returnedTotal || 0, takenTotal: r.takenTotal || 0, difference: r.difference || 0,
-    returnedItems: (r.returnedItems || []).map(it => ({ name: state.vName[it.variantId] || it.variantId, qty: it.qty, unitPrice: it.unitPrice })),
-    takenItems: (r.takenItems || []).map(it => ({ name: state.vName[it.variantId] || it.variantId, qty: it.qty, unitPrice: it.unitPrice })),
+    returnedItems: (r.returnedItems || []).map(it => ({ name: state.vName[it.variantId] || it.variantId, productId: state.vProd[it.variantId] || '', qty: it.qty, unitPrice: it.unitPrice })),
+    takenItems: (r.takenItems || []).map(it => ({ name: state.vName[it.variantId] || it.variantId, productId: state.vProd[it.variantId] || '', qty: it.qty, unitPrice: it.unitPrice })),
     raw: r,
   }));
 
@@ -392,11 +396,11 @@ function rowHTML(e) {
       ${items || '<div class="text-sm text-[#7d6c5c] py-1">Sin items</div>'}
       ${e.mlOrderNumber ? `<div class="flex justify-between items-center gap-3 pt-2 mt-1 border-t border-[#fff1e6] dark:border-[#2a2018]">
         <span class="text-xs font-black uppercase tracking-wider text-[#7d6c5c]">N° de venta en Mercado Libre</span>
-        <span class="font-bold text-[#241a0d] dark:text-[#fff1e6] select-all break-all text-right">#${escapeHtml(e.mlOrderNumber)}</span>
+        ${channelNumber(e.mlOrderNumber, e.mlOrderUrl, 'Abrir esta venta en Mercado Libre (otra pestaña)')}
       </div>` : ''}
       ${e.tnOrderNumber ? `<div class="flex justify-between items-center gap-3 pt-2 mt-1 border-t border-[#fff1e6] dark:border-[#2a2018]">
         <span class="text-xs font-black uppercase tracking-wider text-[#7d6c5c]">N° de orden en Tienda Nube</span>
-        <span class="font-bold text-[#241a0d] dark:text-[#fff1e6] select-all break-all text-right">#${escapeHtml(e.tnOrderNumber)}</span>
+        ${channelNumber(e.tnOrderNumber, e.tnOrderUrl, 'Abrir esta orden en Tienda Nube (otra pestaña)')}
       </div>` : ''}
       <div class="flex justify-between items-center pt-2 mt-1 border-t border-[#fff1e6] dark:border-[#2a2018]">
         <span class="text-xs font-black uppercase tracking-wider text-[#7d6c5c]">Vendedor</span>
@@ -430,11 +434,66 @@ function rowHTML(e) {
     </div>`;
 }
 
+// Número de la venta en su canal: enlace que la abre allá (otra pestaña) si se conoce la
+// dirección; si no, solo el número.
+function channelNumber(number, url, title) {
+  const cls = 'font-bold select-all break-all text-right';
+  const safe = /^https:\/\/[a-z0-9.-]+\/[^\s"'<>]*$/i.test(String(url || ''));
+  if (!safe) return `<span class="${cls} text-[#241a0d] dark:text-[#fff1e6]">#${escapeHtml(number)}</span>`;
+  return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(title)}" class="${cls} text-[#d82f1e] underline decoration-dotted underline-offset-2 hover:decoration-solid">#${escapeHtml(number)}<span class="material-symbols-outlined align-middle ml-0.5" style="font-size:15px">open_in_new</span></a>`;
+}
+
+// ---- Fotos de los productos en el detalle ----
+// La dirección de la foto ya está guardada en cada producto: se pide al servidor recién al
+// desplegar una venta (solo sus productos) y queda en memoria mientras la pantalla está abierta.
+const _thumbs = new Map(); // productId -> url | null
+const smallImg = (u) => String(u || '').replace(/-(\d+)-(\d+)\.(webp|jpe?g|png)(\?.*)?$/i, '-240-0.$3');
+function paintThumbs(root) {
+  root.querySelectorAll('img[data-thumb]').forEach((img) => {
+    const url = _thumbs.get(img.dataset.thumb);
+    if (!url || img.dataset.painted) return;
+    img.dataset.painted = '1';
+    img.onerror = () => { if (img.src !== url) img.src = url; else img.classList.add('opacity-0'); };
+    img.onload = () => { img.classList.remove('opacity-0'); img.nextElementSibling?.classList.add('hidden'); };
+    img.src = smallImg(url);
+    const a = img.closest('a[data-thumb-link]');
+    if (a) a.href = url;
+  });
+}
+async function loadThumbsFor(root, entryIds) {
+  const ids = new Set();
+  for (const id of entryIds) {
+    const e = state.entries.find(x => x.id === id);
+    if (!e) continue;
+    for (const it of [...(e.items || []), ...(e.returnedItems || []), ...(e.takenItems || [])]) if (it.productId) ids.add(it.productId);
+  }
+  paintThumbs(root);
+  const need = [...ids].filter(id => !_thumbs.has(id));
+  for (let i = 0; i < need.length; i += 300) {
+    const part = need.slice(i, i + 300);
+    try {
+      const res = await api('/api/products/thumbs', { method: 'POST', body: { ids: part } });
+      for (const id of part) if (res && res[id]) _thumbs.set(id, res[id]);
+    } catch { /* sin fotos: el detalle se ve igual */ }
+  }
+  paintThumbs(root);
+}
+
+function thumbHtml(it) {
+  const box = 'w-12 h-12 flex-none rounded-lg border border-[#fff1e6] dark:border-[#2a2018] bg-white overflow-hidden relative flex items-center justify-center';
+  const empty = '<span class="material-symbols-outlined text-[#e3ceba]" style="font-size:22px">image</span>';
+  if (!it.productId) return `<div class="${box}">${empty}</div>`;
+  return `<a data-thumb-link target="_blank" rel="noopener noreferrer" title="Ver la foto en grande" class="${box}">
+      <img data-thumb="${escapeHtml(it.productId)}" alt="" loading="lazy" class="w-full h-full object-contain opacity-0 absolute inset-0" />${empty}
+    </a>`;
+}
+
 function lineItem(it, badge) {
   const b = badge ? `<span class="text-[0.6rem] font-bold uppercase text-[#7d6c5c] mr-1">${badge}</span>` : '';
   return `
     <div class="flex justify-between items-start gap-3 py-1.5 border-b border-[#fff8f4] dark:border-[#241a0d] last:border-0">
-      <div class="min-w-0">
+      ${thumbHtml(it)}
+      <div class="min-w-0 flex-1">
         <div class="text-sm text-[#241a0d] dark:text-[#fff1e6] break-words leading-tight">${b}${escapeHtml(it.name || '')}</div>
         <div class="text-xs text-[#7d6c5c]">${it.qty} × ${money(it.unitPrice)} c/u</div>
       </div>
@@ -499,7 +558,10 @@ function wire(el) {
     const willOpen = state.expanded.has(id) ? (state.expanded.delete(id), false) : (state.expanded.add(id), true);
     if (detail) detail.classList.toggle('hidden', !willOpen);
     if (chev) chev.classList.toggle('rotate-90', willOpen);
+    if (willOpen && detail) loadThumbsFor(detail, [id]);
   }));
+  // Las ventas que ya estaban desplegadas (al filtrar o recargar la lista) vuelven con su foto.
+  if (state.expanded.size) loadThumbsFor(el, [...state.expanded]);
 
   el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', () => {
     const e = state.entries.find(x => x.id === b.dataset.print);

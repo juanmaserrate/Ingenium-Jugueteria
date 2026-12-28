@@ -96,7 +96,28 @@ export async function listSales(opts: { branchId?: string; limit?: number; from?
 //    compra de varios productos, si no el de la orden). Las ventas viejas sin la orden
 //    guardada usan el número que quedó en offlineId ("ml_<orden>").
 //  - Tienda Nube (tnOrderNumber): el número de orden de la tienda (#1234), no el id interno.
-async function withOnlineOrderNumber<T extends { id: string; source: string | null; offlineId: string | null; tnOrderId: string | null }>(sales: T[]): Promise<Array<T & { mlOrderNumber: string | null; tnOrderNumber: string | null }>> {
+// Además va el enlace para abrir esa venta en su canal (mlOrderUrl / tnOrderUrl).
+
+// Dirección del administrador de Tienda Nube ("https://<tienda>.mitiendanube.com"). Se le
+// pregunta a TN una vez y se recuerda; si no responde rápido, la venta sale sin enlace.
+let tnAdminBaseCache: { at: number; base: string | null } | null = null;
+async function tnAdminBase(): Promise<string | null> {
+  if (tnAdminBaseCache && (tnAdminBaseCache.base || Date.now() - tnAdminBaseCache.at < 10 * 60_000)) return tnAdminBaseCache.base;
+  let base: string | null = null;
+  try {
+    const { getTnClient } = await import('../tiendanube/client.js');
+    const tn = await getTnClient();
+    if (tn) {
+      const store: any = await Promise.race([tn.getStore(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))]);
+      const domain = String(store?.original_domain ?? '').trim().toLowerCase();
+      if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) base = `https://${domain}`;
+    }
+  } catch { /* sin enlace por ahora */ }
+  tnAdminBaseCache = { at: Date.now(), base };
+  return base;
+}
+
+async function withOnlineOrderNumber<T extends { id: string; source: string | null; offlineId: string | null; tnOrderId: string | null }>(sales: T[]): Promise<Array<T & { mlOrderNumber: string | null; tnOrderNumber: string | null; mlOrderUrl: string | null; tnOrderUrl: string | null }>> {
   const CHUNK = 5000;
   const mlIds = sales.filter((s) => s.source === 'ml').map((s) => s.id);
   const mlBySale = new Map<string, string>();
@@ -116,12 +137,19 @@ async function withOnlineOrderNumber<T extends { id: string; source: string | nu
     });
     for (const r of rows) if (r.number) tnByOrder.set(r.tnOrderId, r.number);
   }
-  return sales.map((s) => ({
-    ...s,
-    mlOrderNumber: s.source !== 'ml' ? null
-      : mlBySale.get(s.id) ?? (s.offlineId?.startsWith('ml_') ? s.offlineId.slice(3) : null),
-    tnOrderNumber: s.source === 'tn' && s.tnOrderId ? tnByOrder.get(s.tnOrderId) ?? null : null,
-  }));
+  const tnBase = tnOrderIds.length ? await tnAdminBase() : null;
+  return sales.map((s) => {
+    const mlOrderNumber = s.source !== 'ml' ? null
+      : mlBySale.get(s.id) ?? (s.offlineId?.startsWith('ml_') ? s.offlineId.slice(3) : null);
+    const isTn = s.source === 'tn' && !!s.tnOrderId;
+    return {
+      ...s,
+      mlOrderNumber,
+      tnOrderNumber: isTn ? tnByOrder.get(s.tnOrderId as string) ?? null : null,
+      mlOrderUrl: mlOrderNumber && /^\d+$/.test(mlOrderNumber) ? `https://www.mercadolibre.com.ar/ventas/${mlOrderNumber}/detalle` : null,
+      tnOrderUrl: isTn && tnBase && /^\d+$/.test(s.tnOrderId as string) ? `${tnBase}/admin/v2/orders/${s.tnOrderId}` : null,
+    };
+  });
 }
 
 export async function getSale(id: string) {
