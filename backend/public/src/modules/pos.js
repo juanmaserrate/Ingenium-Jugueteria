@@ -552,19 +552,19 @@ function renderSide(root, totals) {
 
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <div class="text-[10px] font-bold text-[#7d6c5c] uppercase">Dto global %</div>
+          <div class="text-[10px] font-bold text-[#7d6c5c] uppercase flex items-center gap-1">Dto <span class="text-base leading-none font-black text-[#d82f1e]">%</span></div>
           <input id="pos-dpct" type="number" min="0" max="100" value="${sale.discount_global_pct||0}" class="ing-input w-full" />
         </div>
         <div>
-          <div class="text-[10px] font-bold text-[#7d6c5c] uppercase">Dto global $</div>
+          <div class="text-[10px] font-bold text-[#7d6c5c] uppercase flex items-center gap-1">Dto <span class="text-base leading-none font-black text-[#d82f1e]">$</span></div>
           <input id="pos-dfix" type="number" min="0" value="${sale.discount_global_fixed||0}" class="ing-input w-full" />
         </div>
         <div>
-          <div class="text-[10px] font-bold text-[#7d6c5c] uppercase">Recargo %</div>
+          <div class="text-[10px] font-bold text-[#7d6c5c] uppercase flex items-center gap-1">Recargo <span class="text-base leading-none font-black text-[#d82f1e]">%</span></div>
           <input id="pos-spct" type="number" min="0" value="${sale.surcharge_global_pct||0}" class="ing-input w-full" />
         </div>
         <div>
-          <div class="text-[10px] font-bold text-[#7d6c5c] uppercase">Recargo $</div>
+          <div class="text-[10px] font-bold text-[#7d6c5c] uppercase flex items-center gap-1">Recargo <span class="text-base leading-none font-black text-[#d82f1e]">$</span></div>
           <input id="pos-sfix" type="number" min="0" value="${sale.surcharge_global_fixed||0}" class="ing-input w-full" />
         </div>
       </div>
