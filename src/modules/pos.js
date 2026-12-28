@@ -211,7 +211,6 @@ function render(el) {
     <div class="mb-4 flex items-center justify-between gap-4">
       <div>
         <h1 class="text-3xl font-black text-[#241a0d]">Ventas</h1>
-        <p class="text-sm text-[#7d6c5c] mt-1">Atajos: <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F1</kbd> buscar · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F2</kbd> cliente · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F3</kbd> desc. · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F4</kbd> pago · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F9</kbd> confirmar · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">Ctrl+T</kbd> nueva</p>
       </div>
       <div class="flex items-center gap-2">
         <button id="pos-sena" class="ing-btn-secondary flex items-center gap-2 !border-indigo-300 !text-indigo-700" title="Apartar los productos del carrito para el cliente cobrando una seña">
@@ -1447,11 +1446,11 @@ function customerBoxHTML(sale) {
     </div>${senaRowsHTML(sale, c)}`;
   }
   return `<div class="flex gap-2">
-      <input id="cust-doc" class="ing-input flex-1" placeholder="N° de documento…" inputmode="numeric" />
+      <input id="cust-doc" class="ing-input flex-1" placeholder="N° de documento (opcional)…" inputmode="numeric" />
       <button id="cust-find" class="ing-btn-secondary !px-3">Buscar</button>
       <button id="cust-new" class="ing-btn-secondary !px-2" title="Crear cliente nuevo"><span class="material-symbols-outlined text-base align-middle">person_add</span></button>
     </div>
-    <div class="text-[11px] text-[#7d6c5c] mt-1">Consumidor final · buscá o creá el cliente por documento</div>`;
+    <div class="text-[11px] text-[#7d6c5c] mt-1">Consumidor final · tocá Buscar para elegir de la lista, o escribí el documento</div>`;
 }
 
 function wireCustomerBox(root, side, sale, totals) {
@@ -1487,7 +1486,15 @@ function wireCustomerBox(root, side, sale, totals) {
   const doc = box.querySelector('#cust-doc');
   const doFind = async () => {
     const v = (doc.value || '').trim();
-    if (!v) { toast('Ingresá un número de documento', 'warn'); return; }
+    // Sin documento: se abre la lista de clientes con buscador para elegir uno.
+    if (!v) {
+      openCustomerPicker((picked) => {
+        if (!state.customers.find(c => c.id === picked.id)) state.customers.push(picked);
+        sale.customer_id = picked.id; persistDraft(); refresh();
+        toast(`Cliente: ${picked.name}`, 'success');
+      }, (created) => { state.customers.push(created); sale.customer_id = created.id; persistDraft(); refresh(); });
+      return;
+    }
     try {
       const found = await api(`/api/customers/by-document/${encodeURIComponent(v)}`);
       if (found) {
@@ -1505,6 +1512,76 @@ function wireCustomerBox(root, side, sale, totals) {
     openCreateCustomer(v, (created) => { state.customers.push(created); sale.customer_id = created.id; persistDraft(); refresh(); });
   });
   doc?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); doFind(); } });
+}
+
+// Lista de TODOS los clientes con buscador (nombre, documento, teléfono o mail). Tocar uno
+// lo elige; Enter elige el primero de la lista. Se vuelve a pedir la lista al servidor al
+// abrir, así aparecen los clientes creados en otra PC sin recargar el POS.
+const normTxt = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+async function openCustomerPicker(onPick, onCreated) {
+  let all = [...(state.customers || [])];
+  const MAX = 150;
+  const listHTML = (q) => {
+    const terms = normTxt(q).split(/\s+/).filter(Boolean);
+    const digits = String(q || '').replace(/\D/g, '');
+    const hits = all.filter(c => {
+      if (!terms.length) return true;
+      const hay = normTxt(`${c.name} ${c.lastname || ''} ${c.documentNumber || ''} ${c.phone || ''} ${c.email || ''}`);
+      if (terms.every(t => hay.includes(t))) return true;
+      return digits.length >= 3 && String(c.documentNumber || '').replace(/\D/g, '').includes(digits);
+    }).sort((a, b) => normTxt(a.name).localeCompare(normTxt(b.name)));
+    if (!hits.length) return { n: 0, html: `<div class="py-10 text-center text-[#7d6c5c]"><span class="material-symbols-outlined text-4xl opacity-40">person_search</span><p class="mt-2">No hay clientes que coincidan.</p></div>` };
+    return { n: hits.length, first: hits[0], html: hits.slice(0, MAX).map(c => `
+      <button type="button" data-pick="${escapeHtml(c.id)}" class="w-full flex items-center gap-3 p-3 rounded-xl text-left hover:bg-[#fff1e6] dark:hover:bg-[#2a2018]">
+        <span class="w-10 h-10 shrink-0 rounded-full bg-[#fff1e6] dark:bg-[#2a2018] text-[#d82f1e] font-black flex items-center justify-center">${escapeHtml((c.name || '?').trim().charAt(0).toUpperCase())}</span>
+        <span class="flex-1 min-w-0">
+          <span class="block font-bold text-[#241a0d] dark:text-[#fff1e6] truncate">${escapeHtml(c.name)}${c.lastname ? ' ' + escapeHtml(c.lastname) : ''}</span>
+          <span class="block text-xs text-[#7d6c5c] truncate">${c.documentNumber ? `${escapeHtml(c.documentType || 'Doc')} ${escapeHtml(c.documentNumber)}` : 'sin documento'}${c.phone ? ' · ' + escapeHtml(c.phone) : ''}</span>
+        </span>
+        <span class="material-symbols-outlined text-[#c9b6a4]">chevron_right</span>
+      </button>`).join('') + (hits.length > MAX ? `<div class="text-center text-xs text-[#7d6c5c] py-2">Mostrando ${MAX} de ${hits.length}. Escribí más para achicar la lista.</div>` : '') };
+  };
+  await openModal({
+    title: 'Elegir cliente',
+    size: 'md',
+    bodyHTML: `
+      <div class="relative mb-3">
+        <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[#7d6c5c]">search</span>
+        <input id="cp-q" class="ing-input w-full !pl-10 !text-base" placeholder="Buscar por nombre, documento, teléfono o mail…" autocomplete="off" />
+      </div>
+      <div id="cp-count" class="text-xs text-[#7d6c5c] mb-1"></div>
+      <div id="cp-results" class="max-h-[55vh] overflow-y-auto -mx-1 px-1"></div>`,
+    footerHTML: `<button class="ing-btn-secondary" data-act="cancel">Cancelar</button><button class="ing-btn-primary flex items-center gap-1" data-act="new"><span class="material-symbols-outlined text-base">person_add</span> Cliente nuevo</button>`,
+    onOpen: (el, close) => {
+      const q = el.querySelector('#cp-q');
+      let first = null;
+      const draw = () => {
+        const r = listHTML(q.value);
+        first = r.first || null;
+        el.querySelector('#cp-results').innerHTML = r.html;
+        el.querySelector('#cp-count').textContent = `${r.n} cliente${r.n === 1 ? '' : 's'}`;
+        el.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => {
+          const c = all.find(x => x.id === b.dataset.pick);
+          if (c) { close(true); onPick(c); }
+        }));
+      };
+      q.addEventListener('input', draw);
+      q.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && first) { ev.preventDefault(); close(true); onPick(first); } });
+      el.querySelector('[data-act="cancel"]').addEventListener('click', () => close(false));
+      el.querySelector('[data-act="new"]').addEventListener('click', () => {
+        const typed = q.value.trim();
+        close(false);
+        openCreateCustomer(/^[\d.\-\s]+$/.test(typed) ? typed.replace(/\D/g, '') : '', onCreated);
+      });
+      draw();
+      setTimeout(() => q.focus(), 50);
+      api('/api/customers').then(fresh => {
+        if (!Array.isArray(fresh) || !fresh.length) return;
+        all = fresh; state.customers = fresh;
+        if (el.isConnected) draw();
+      }).catch(() => {});
+    },
+  });
 }
 
 async function openCreateCustomer(doc, onCreated) {
