@@ -57,7 +57,7 @@ async function popNewNotifications(firstRun = false) {
   beep();
   for (const n of toPop.slice(0, 4).reverse()) {
     const kind = n.type === 'error' ? 'error' : n.type === 'success' ? 'success' : 'warn';
-    Notif.toast(`${n.title}${n.body ? ' — ' + n.body : ''}`, kind, n.link ? { action: { label: 'Ver', timeoutMs: 20000, onClick: async () => { await Notif.markRead(n.id); navigate(n.link); } } } : {});
+    Notif.toast(`${n.title}${n.body ? ' — ' + n.body : ''}`, kind, n.link ? { action: { label: 'Ver', timeoutMs: 6000, onClick: async () => { await Notif.markRead(n.id); navigate(n.link); } } } : {});
   }
   if (toPop.length > 4) Notif.toast(`Y ${toPop.length - 4} aviso(s) más en la campana`, 'info');
   emit(EV.NOTIFICATION_NEW, null); // refresca el número de la campana

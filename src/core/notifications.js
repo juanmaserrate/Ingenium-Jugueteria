@@ -71,7 +71,10 @@ export function toast(message, kind = 'info', opts = {}) {
     ${actionHTML}
   `;
   c.appendChild(el);
-  const ttl = opts.action?.timeoutMs ?? 3200;
+  // Máximo 3 avisos a la vista: si llega uno más, se va el más viejo (no tapan la pantalla).
+  while (c.children.length > 3) c.firstElementChild.remove();
+  // Duración corta: éxito/info 2,5 s; advertencias y errores 4 s (hay que leerlos).
+  const ttl = opts.action?.timeoutMs ?? (kind === 'error' || kind === 'warn' ? 4000 : 2500);
   let dismissed = false;
   const dismiss = () => {
     if (dismissed) return; dismissed = true;
@@ -85,6 +88,10 @@ export function toast(message, kind = 'info', opts = {}) {
       dismiss();
     });
   }
+  // Tocar el aviso lo cierra en el momento (salvo el botón de acción, que hace lo suyo).
+  el.style.cursor = 'pointer';
+  el.title = 'Tocá para cerrar';
+  el.addEventListener('click', (ev) => { if (!ev.target.closest('.toast-action')) dismiss(); });
   setTimeout(dismiss, ttl);
   return { dismiss };
 }

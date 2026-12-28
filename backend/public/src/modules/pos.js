@@ -1266,11 +1266,11 @@ async function _confirmSaleInner(root) {
     state.senas = {}; state.senasAt = {}; // invalidar cache de señas (alguna pudo quedar usada)
     renderTabs(root); renderCart(root);
     showSaleReceipt(rec);
-    // U-8: toast con deshacer durante 8s (reversión: stock + caja + audit).
+    // U-8: toast con deshacer durante 5s (reversión: stock + caja + audit).
     toast(`Venta #${rec.number} confirmada · ${money(rec.total)}`, 'success', {
       action: {
         label: 'Deshacer',
-        timeoutMs: 8000,
+        timeoutMs: 5000,
         onClick: async () => {
           try {
             await api(`/api/sales/${encodeURIComponent(rec.id)}/cancel`, { method: 'POST', body: { reason: 'undo-toast' } });
