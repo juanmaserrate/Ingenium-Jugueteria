@@ -23,8 +23,14 @@ const EMPTY = '<span class="material-symbols-outlined text-[#e3ceba]" style="fon
 // Recuadro con la foto. kind: 'p' (producto) o 'v' (variante). Si la foto ya se conoce sale
 // puesta de entrada (sin parpadeo al redibujar); si no, queda el ícono hasta que loadThumbs la traiga.
 // link: al tocar la foto se abre en grande en otra pestaña.
-export function thumbBox(kind, id, { size = 'w-12 h-12', link = false } = {}) {
+// zoom: al tocar la foto se abre en grande en una ventanita encima (title = texto de abajo).
+export function thumbBox(kind, id, { size = 'w-12 h-12', link = false, zoom = false, title = '' } = {}) {
   const box = `${size} flex-none rounded-lg border border-[#fff1e6] dark:border-[#2a2018] bg-white overflow-hidden relative flex items-center justify-center`;
+  if (zoom) {
+    installZoom();
+    const inner = thumbBox(kind, id, { size });
+    return inner.replace('<div class="', `<div data-thumb-zoom data-zoom-title="${esc(title)}" title="Ver la foto en grande" class="cursor-zoom-in hover:ring-2 hover:ring-[#d82f1e] `);
+  }
   if (!id || !cache[kind]) return `<div class="${box}">${EMPTY}</div>`;
   const url = safe(cache[kind].get(id));
   const img = url
@@ -42,6 +48,7 @@ function paint(root) {
     img.onerror = () => { if (img.src !== url && !img.dataset.retried) { img.dataset.retried = '1'; img.src = url; } else img.classList.add('opacity-0'); };
     img.onload = () => img.classList.remove('opacity-0');
     img.src = small(url);
+    img.dataset.full = url;
     const a = img.closest('a[data-thumb-link]');
     if (a) a.href = url;
   });
@@ -67,4 +74,48 @@ export async function loadThumbs(root) {
     }
   }
   if (root.isConnected !== false) paint(root);
+}
+
+// ===== Foto en grande (ventanita encima de la pantalla) =====
+// Un solo escuchador para toda la app. Se engancha "antes" que los demás (fase de captura),
+// así tocar la foto de un resultado de búsqueda NO agrega el producto al carrito.
+let zoomInstalled = false;
+function installZoom() {
+  if (zoomInstalled || typeof document === 'undefined') return;
+  zoomInstalled = true;
+  document.addEventListener('click', (ev) => {
+    const box = ev.target.closest?.('[data-thumb-zoom]');
+    if (!box) return;
+    const img = box.querySelector('img');
+    const url = safe(img?.dataset.full || '');
+    if (!url) return; // sin foto: el toque sigue su camino normal
+    ev.preventDefault();
+    ev.stopPropagation();
+    openZoom(url, box.dataset.zoomTitle || '');
+  }, true);
+}
+
+function openZoom(url, title) {
+  document.getElementById('thumb-zoom')?.remove();
+  // Tienda Nube: pedimos la foto grande (el CDN acepta el sufijo -1024-1024).
+  const big = String(url).replace(/-(\d+)-(\d+)\.(webp|jpe?g|png)(\?.*)?$/i, '-1024-1024.$3');
+  const ov = document.createElement('div');
+  ov.id = 'thumb-zoom';
+  ov.className = 'fixed inset-0 z-[10000] bg-black/70 flex items-center justify-center p-6';
+  ov.style.animation = 'toastIn .15s ease-out';
+  ov.innerHTML = `
+    <div class="relative bg-white dark:bg-[#1f1712] rounded-3xl shadow-2xl p-4 max-w-[min(90vw,900px)] flex flex-col items-center">
+      <button type="button" data-zoom-close title="Cerrar" class="absolute -top-3 -right-3 w-10 h-10 rounded-full bg-white dark:bg-[#2a2018] shadow-lg text-[#241a0d] dark:text-[#fff1e6] flex items-center justify-center hover:bg-[#fff1e6]">
+        <span class="material-symbols-outlined">close</span>
+      </button>
+      <img src="${esc(big)}" alt="" class="w-[min(80vw,640px)] h-[min(75vh,640px)] object-contain rounded-xl bg-white" />
+      ${title ? `<div class="mt-3 text-center text-lg font-black text-[#241a0d] dark:text-[#fff1e6] max-w-full break-words">${esc(title)}</div>` : ''}
+    </div>`;
+  const img = ov.querySelector('img');
+  img.onerror = () => { if (img.src !== url) img.src = url; };
+  const close = () => { ov.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); } };
+  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-zoom-close]')) close(); });
+  document.addEventListener('keydown', onKey, true);
+  document.body.appendChild(ov);
 }

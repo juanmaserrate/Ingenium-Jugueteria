@@ -338,7 +338,7 @@ function renderSearchResults(root) {
         const st = state.stocks.find(s => s.product_id === p.id && s.branch_id === br);
         const qty = st?.qty || 0;
         return `<button data-pid="${p.id}" class="w-full flex items-center justify-between gap-3 px-3 py-2 hover:bg-[#fff8f4] text-left">
-          ${thumbBox('p', p.id, { size: 'w-[72px] h-[72px]' })}
+          ${thumbBox('p', p.id, { size: 'w-[72px] h-[72px]', zoom: true, title: p.name })}
           <div class="flex-1 min-w-0">
             <div class="font-bold text-sm text-[#241a0d] break-words leading-tight">${p.name}</div>
             <div class="text-xs text-[#7d6c5c] font-mono break-all">${p.code} · Stock: <span class="${qty <= 0 ? 'text-red-600 font-bold' : ''}">${qty}</span></div>
@@ -465,7 +465,7 @@ function cartRow(it, i) {
   return `
     <div class="grid grid-cols-[48px_1fr_120px_140px_90px_140px_40px] min-[1500px]:grid-cols-[88px_1fr_120px_140px_90px_140px_40px] gap-3 px-4 py-2 items-center hover:bg-[#fff8f4]">
       <div class="relative w-12 h-12 min-[1500px]:w-[88px] min-[1500px]:h-[88px]">
-        ${thumbBox('p', it.manual ? '' : it.product_id, { size: 'w-12 h-12 min-[1500px]:w-[88px] min-[1500px]:h-[88px]' })}
+        ${thumbBox('p', it.manual ? '' : it.product_id, { size: 'w-12 h-12 min-[1500px]:w-[88px] min-[1500px]:h-[88px]', zoom: true, title: it.name })}
         <span class="absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#241a0d] text-white text-[10px] font-bold flex items-center justify-center border border-white">${i + 1}</span>
       </div>
       <div class="min-w-0">
