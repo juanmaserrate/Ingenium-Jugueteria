@@ -321,6 +321,13 @@ function render(el) {
       </div>
     </div>
 
+    ${list.length ? (() => {
+      const allOpen = list.slice(0, state.shown).every(e => state.expanded.has(e.id));
+      return `<div class="flex justify-end mb-2">
+        <button id="v-expand-all" data-open="${allOpen ? '1' : ''}" class="ing-btn-secondary text-sm flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-lg">${allOpen ? 'unfold_less' : 'unfold_more'}</span>${allOpen ? 'Plegar todas' : 'Desplegar todas'}
+        </button></div>`;
+    })() : ''}
     <div class="ing-card overflow-hidden">
       <div class="hidden md:grid grid-cols-[auto_1fr_1.4fr_auto] gap-3 px-4 py-2 text-[0.7rem] font-black uppercase tracking-wider text-[#7d6c5c] border-b border-[#fff1e6] dark:border-[#2a2018]">
         <span class="w-6"></span><span>Fecha y hora</span><span>Método de pago</span><span class="text-right">Total</span>
@@ -497,6 +504,13 @@ function wire(el) {
     ], selected: state.sources, onChange: setF('sources') });
   }
   const more = el.querySelector('#v-more'); if (more) more.addEventListener('click', () => { state.shown += PAGE; reRender(); });
+  // Desplegar / plegar todas las ventas que se ven en la lista.
+  el.querySelector('#v-expand-all')?.addEventListener('click', (ev) => {
+    const vis = filtered().slice(0, state.shown);
+    if (ev.currentTarget.dataset.open) vis.forEach(x => state.expanded.delete(x.id));
+    else vis.forEach(x => state.expanded.add(x.id));
+    reRender();
+  });
   const allBtn = el.querySelector('#v-all'); if (allBtn) allBtn.addEventListener('click', () => { state.shown = Infinity; reRender(); });
   const q = el.querySelector('#v-q');
   if (q) {
