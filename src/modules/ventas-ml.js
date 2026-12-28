@@ -6,6 +6,7 @@
 import { api, ApiError } from '../core/api.js';
 import { toast } from '../core/notifications.js';
 import { activeBranchId, isAdmin } from '../core/auth.js';
+import { thumbBox, loadThumbs } from '../core/thumbs.js';
 
 // Nombres/títulos vienen de Mercado Libre (comprador externo): tratarlos como no confiables.
 function esc(s) {
@@ -45,6 +46,7 @@ export async function mount(el) {
           <button id="btn-start-now" class="px-4 py-2 bg-[#241a0d] text-white rounded-xl font-bold text-sm whitespace-nowrap">Ya las cobré: empezar desde ahora</button>
         </div>` : '';
       listEl.innerHTML = banner + startNow + orders.map((o) => renderOrder(o, branches)).join('');
+      loadThumbs(listEl); // fotos de los productos (tocarlas las abre en grande)
       listEl.querySelector('#btn-start-now')?.addEventListener('click', async () => {
         if (!confirm(`Se sacan de la lista las ${orders.length} venta(s) que figuran y desde ahora solo entran las ventas nuevas.\n\nNo se registran como venta ni se descuenta stock. ¿Seguir?`)) return;
         try {
@@ -128,7 +130,10 @@ function renderOrder(o, branches) {
   };
   const items = (o.items || []).map((i) => `
     <tr class="border-b border-[#fff1e6]">
-      <td class="py-1 px-2 text-sm">${esc(i.title || i.mlItemId)}${systemLine(i)}</td>
+      <td class="py-1 px-2 text-sm"><div class="flex items-start gap-3">
+        ${thumbBox('v', i.system?.variantId || '', { size: 'w-14 h-14', zoom: true, title: String(i.title || i.system?.name || '') })}
+        <div class="min-w-0">${esc(i.title || i.mlItemId)}${systemLine(i)}</div>
+      </div></td>
       <td class="py-1 px-2 text-sm text-center">${Number(i.qty)}</td>
       <td class="py-1 px-2 text-sm text-right">${money(i.unitPrice)}</td>
     </tr>`).join('');

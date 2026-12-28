@@ -343,7 +343,7 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
       const itemIds = [...new Set(rows.flatMap((o) => (o.items as any[] || []).map((i) => String(i?.mlItemId ?? ''))).filter(Boolean))];
       const maps = itemIds.length ? await prisma.variantMeliMapping.findMany({
         where: { mlItemId: { in: itemIds } },
-        select: { mlItemId: true, mlVariationId: true, variant: { select: { name: true, product: { select: { name: true, code: true, _count: { select: { variants: true } } } }, stocks: { select: { branchId: true, qty: true } } } } },
+        select: { mlItemId: true, mlVariationId: true, variant: { select: { id: true, name: true, product: { select: { name: true, code: true, _count: { select: { variants: true } } } }, stocks: { select: { branchId: true, qty: true } } } } },
       }) : [];
       const systemOf = (i: any) => {
         const list = maps.filter((m) => m.mlItemId === String(i?.mlItemId ?? ''));
@@ -352,6 +352,7 @@ export async function mlIntegrationsRoutes(app: FastifyInstance) {
         if (!hit) return null;
         const p = hit.variant.product;
         return {
+          variantId: hit.variant.id, // para mostrar la foto del producto (thumbs por variante)
           name: p.name, code: p.code,
           variant: p._count.variants > 1 ? hit.variant.name : null,
           stock: Object.fromEntries(hit.variant.stocks.map((s) => [s.branchId, s.qty])),
