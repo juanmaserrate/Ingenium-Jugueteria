@@ -214,6 +214,9 @@ function render(el) {
         <p class="text-sm text-[#7d6c5c] mt-1">Atajos: <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F1</kbd> buscar · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F2</kbd> cliente · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F3</kbd> desc. · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F4</kbd> pago · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">F9</kbd> confirmar · <kbd class="px-1 bg-[#fff1e6] rounded font-mono">Ctrl+T</kbd> nueva</p>
       </div>
       <div class="flex items-center gap-2">
+        <button id="pos-sena" class="ing-btn-secondary flex items-center gap-2 !border-indigo-300 !text-indigo-700" title="Apartar los productos del carrito para el cliente cobrando una seña">
+          <span class="material-symbols-outlined text-base">bookmark_added</span> Crear Seña
+        </button>
         <button id="pos-pick-sena" class="ing-btn-secondary flex items-center gap-2 !border-indigo-300 !text-indigo-700" title="Buscar una seña y cargar sus productos: se descuenta lo que dejó y se cobra la diferencia">
           <span class="material-symbols-outlined text-base">shopping_bag</span> Levantar seña
         </button>
@@ -247,6 +250,7 @@ function render(el) {
     </div>
   `;
 
+  el.querySelector('#pos-sena').addEventListener('click', () => openPosSenaModal(el));
   el.querySelector('#pos-pick-sena').addEventListener('click', () => openPickSenaModal(el));
   el.querySelector('#pos-new-tab').addEventListener('click', async () => {
     newTab();
@@ -594,13 +598,6 @@ function renderSide(root, totals) {
         <button id="pos-confirm" class="w-full ing-btn-primary text-base py-3 flex items-center justify-center gap-2">
           <span class="material-symbols-outlined">payments</span> Medio de pago
         </button>
-        <button id="pos-sena" class="w-full ing-btn-secondary flex items-center justify-center gap-2 !border-indigo-300 !text-indigo-700" title="Apartar estos productos para el cliente cobrando una seña">
-          <span class="material-symbols-outlined text-base">bookmark_added</span> Seña
-        </button>
-        <button id="pos-save-draft" class="w-full ing-btn-secondary flex items-center justify-center gap-2">
-          <span class="material-symbols-outlined text-base">save</span> Guardar borrador
-        </button>
-        <button id="pos-clear" class="w-full text-sm text-[#7d6c5c] hover:text-red-600">Vaciar carrito</button>
       </div>
     </div>
   `;
@@ -621,16 +618,7 @@ function renderSide(root, totals) {
   wirePromoChips(side, sale, () => renderCart(root));
   side.querySelectorAll('[data-pay-amount]').forEach(inp => inp.addEventListener('change', (ev) => { const i = Number(inp.dataset.payAmount); sale.payments[i].amount = Math.max(0, Number(ev.target.value) || 0); persistDraft(); renderCart(root); }));
   side.querySelectorAll('[data-pay-remove]').forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.payRemove); sale.payments.splice(i, 1); persistDraft(); renderCart(root); }));
-  side.querySelector('#pos-save-draft').addEventListener('click', async () => { await persistDraft(); toast('Borrador guardado', 'success'); });
-  side.querySelector('#pos-clear').addEventListener('click', async () => {
-    const ok = await confirmModal({ title: 'Vaciar', message: '¿Vaciar el carrito actual?', danger: true, confirmLabel: 'Vaciar' });
-    if (!ok) return;
-    const t = activeTab();
-    t.sale = emptySale();
-    persistDraft(); renderCart(root);
-  });
   side.querySelector('#pos-confirm').addEventListener('click', () => openCobroModal(root));
-  side.querySelector('#pos-sena')?.addEventListener('click', () => openPosSenaModal(root));
 }
 
 // Promos activas (del mes) de una forma de pago, y lookup por id. Las carga refreshData.
