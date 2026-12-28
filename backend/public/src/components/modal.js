@@ -2,7 +2,8 @@
 
 export function openModal({ title = '', bodyHTML = '', footerHTML = '', onOpen = null, size = 'md', minimizable = false, closeOnBackdrop = true } = {}) {
   return new Promise((resolve) => {
-    const widths = { sm: 'max-w-md', md: 'max-w-2xl', lg: 'max-w-4xl', xl: 'max-w-6xl' };
+    // full = casi a pantalla completa (cobro del POS).
+    const widths = { sm: 'max-w-md', md: 'max-w-2xl', lg: 'max-w-4xl', xl: 'max-w-6xl', full: 'max-w-[min(95vw,1500px)] min-h-[88vh]' };
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
     const titleId = 'modal-title-' + Math.random().toString(36).slice(2, 8);
@@ -10,7 +11,7 @@ export function openModal({ title = '', bodyHTML = '', footerHTML = '', onOpen =
       ? `<button class="modal-minimize p-2 hover:bg-[#fff1e6] rounded-full transition-all" aria-label="Minimizar" title="Minimizar"><span class="material-symbols-outlined" aria-hidden="true">remove</span></button>`
       : '';
     backdrop.innerHTML = `
-      <div class="modal-content w-full ${widths[size] || widths.md}" role="dialog" aria-modal="true" aria-labelledby="${titleId}">
+      <div class="modal-content w-full ${widths[size] || widths.md}${size === 'full' ? ' flex flex-col' : ''}" role="dialog" aria-modal="true" aria-labelledby="${titleId}">
         <div class="flex justify-between items-start mb-6">
           <h3 id="${titleId}" class="text-2xl font-black text-[#241a0d]">${title}</h3>
           <div class="flex items-center gap-1">
@@ -20,7 +21,7 @@ export function openModal({ title = '', bodyHTML = '', footerHTML = '', onOpen =
             </button>
           </div>
         </div>
-        <div class="modal-body">${bodyHTML}</div>
+        <div class="modal-body${size === 'full' ? ' flex-1' : ''}">${bodyHTML}</div>
         ${footerHTML ? `<div class="modal-footer mt-6 pt-6 border-t border-[#fff1e6] flex justify-end gap-3">${footerHTML}</div>` : ''}
       </div>
     `;
@@ -35,7 +36,11 @@ export function openModal({ title = '', bodyHTML = '', footerHTML = '', onOpen =
       backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(null); });
     }
     document.addEventListener('keydown', function esc(ev) {
-      if (ev.key === 'Escape') { document.removeEventListener('keydown', esc); close(null); }
+      if (ev.key !== 'Escape') return;
+      // Con un modal abierto sobre otro, Escape cierra solo el de arriba.
+      const all = document.querySelectorAll('.modal-backdrop');
+      if (backdrop.isConnected && all[all.length - 1] !== backdrop) return;
+      document.removeEventListener('keydown', esc); close(null);
     });
 
     // Minimizar: colapsa el modal a una barra inferior-derecha; toggle restaura.

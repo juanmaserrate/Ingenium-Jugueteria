@@ -590,14 +590,9 @@ function renderSide(root, totals) {
         </div>
       </div>
 
-      <div class="flex gap-2">
-        <button id="pos-fill-cash" class="flex-1 ing-btn-secondary text-sm">Pagar con efectivo</button>
-        <button id="pos-use-vale" class="flex-1 ing-btn-secondary text-sm flex items-center justify-center gap-1"><span class="material-symbols-outlined text-base">local_activity</span> Usar vale</button>
-      </div>
-
       <div class="space-y-2 pt-2 border-t border-[#fff1e6]">
         <button id="pos-confirm" class="w-full ing-btn-primary text-base py-3 flex items-center justify-center gap-2">
-          <span class="material-symbols-outlined">check_circle</span> Confirmar venta
+          <span class="material-symbols-outlined">payments</span> Medio de pago
         </button>
         <button id="pos-sena" class="w-full ing-btn-secondary flex items-center justify-center gap-2 !border-indigo-300 !text-indigo-700" title="Apartar estos productos para el cliente cobrando una seña">
           <span class="material-symbols-outlined text-base">bookmark_added</span> Seña
@@ -626,11 +621,6 @@ function renderSide(root, totals) {
   wirePromoChips(side, sale, () => renderCart(root));
   side.querySelectorAll('[data-pay-amount]').forEach(inp => inp.addEventListener('change', (ev) => { const i = Number(inp.dataset.payAmount); sale.payments[i].amount = Math.max(0, Number(ev.target.value) || 0); persistDraft(); renderCart(root); }));
   side.querySelectorAll('[data-pay-remove]').forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.payRemove); sale.payments.splice(i, 1); persistDraft(); renderCart(root); }));
-  side.querySelector('#pos-fill-cash').addEventListener('click', () => {
-    sale.payments = [{ method_id: 'cash', amount: totals.total }];
-    persistDraft(); renderCart(root);
-  });
-  side.querySelector('#pos-use-vale')?.addEventListener('click', () => applyVale(root, sale, totals));
   side.querySelector('#pos-save-draft').addEventListener('click', async () => { await persistDraft(); toast('Borrador guardado', 'success'); });
   side.querySelector('#pos-clear').addEventListener('click', async () => {
     const ok = await confirmModal({ title: 'Vaciar', message: '¿Vaciar el carrito actual?', danger: true, confirmLabel: 'Vaciar' });
@@ -661,7 +651,9 @@ function promoCustomerDiscount(amount, promo) {
   return { disc: round2(capped ? tope : raw), capped };
 }
 
-// ===== Modal de cobro (se abre al "Confirmar venta") =====
+// ===== Modal de cobro (se abre con el botón "Medio de pago") =====
+// Casi a pantalla completa: a la izquierda los medios (y "Usar vale"), a la derecha el total,
+// los montos y el botón de cobrar. En pantallas angostas las dos partes se apilan.
 // Pregunta la(s) forma(s) de pago (permite mixto), sin efectivo por defecto, y recién
 // al "Cobrar y confirmar" ejecuta la venta.
 // Señas: una seña cubre como máximo lo que falta pagar. Si es MAYOR que la venta, se aplica
@@ -746,8 +738,24 @@ async function openCobroModal(root) {
       : pending < -0.01
         ? `<span class="text-orange-600 font-bold">Se pasó ${money(-pending)} — ajustá los montos</span>`
         : `<span class="text-green-700 font-bold">Monto exacto ✓</span>`;
+    const hasVale = sale.payments.some(p => p.method_id === 'credit_note');
     return `
-      <div class="space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-5 gap-6 lg:gap-8">
+      <div class="lg:col-span-3">
+          <div class="text-sm font-bold text-[#7d6c5c] uppercase mb-2">Elegí el medio de pago <span class="normal-case font-normal">— tocá uno o más</span></div>
+          <div class="grid grid-cols-3 xl:grid-cols-4 gap-3 xl:gap-4">
+            ${(state.paymentMethods || []).map(m => {
+              const on = reg.some(p => p.method_id === m.id);
+              return `<button type="button" data-quick="${escapeHtml(m.id)}" title="${escapeHtml(m.name)}" aria-pressed="${on}" class="relative flex flex-col items-center justify-center gap-2 p-3 min-h-[min(120px,15vh)] xl:min-h-[min(150px,16vh)] rounded-2xl border-2 transition-all hover:border-[#d82f1e] hover:bg-[#fff8f4] dark:hover:bg-[#2a2018] ${on ? 'border-[#d82f1e] bg-[#fff1e6] dark:bg-[#2a2018]' : 'border-[#f5dfca] dark:border-[#3a2e24]'}">
+                ${on ? '<span class="material-symbols-outlined absolute top-1.5 right-1.5 text-[22px] text-[#d82f1e]">check_circle</span>' : ''}
+                ${payLogoHtml(m, { size: 64, w: 120, rounded: 12 })}
+                <span class="text-base font-bold leading-tight text-center text-[#241a0d] dark:text-[#fff1e6] line-clamp-2">${escapeHtml(m.name)}</span>
+              </button>`;
+            }).join('')}
+          </div>
+          <button type="button" data-vale ${hasVale ? 'disabled' : ''} class="mt-4 ing-btn-secondary text-sm flex items-center justify-center gap-1 ${hasVale ? 'opacity-50 cursor-not-allowed' : ''}"><span class="material-symbols-outlined text-base">local_activity</span> ${hasVale ? 'Vale aplicado' : 'Usar vale'}</button>
+      </div>
+      <div class="lg:col-span-2 space-y-4">
         ${senaCovered(sale) > 0 ? `
         <div class="bg-[#fff8f4] rounded-xl p-3 space-y-1 text-sm">
           <div class="flex justify-between"><span class="text-[#7d6c5c]">Total de la venta</span><span class="font-bold">${money(totals.total)}</span></div>
@@ -756,21 +764,8 @@ async function openCobroModal(root) {
         </div>` : `
         <div class="bg-[#fff8f4] rounded-xl p-3 flex justify-between items-center">
           <span class="font-black text-[#241a0d]">TOTAL A COBRAR</span>
-          <span class="font-black text-2xl text-[#d82f1e]">${money(totals.total)}</span>
+          <span class="font-black text-3xl text-[#d82f1e]">${money(totals.total)}</span>
         </div>`}
-        <div>
-          <div class="text-xs font-bold text-[#7d6c5c] uppercase mb-1">Pago rápido <span class="normal-case font-normal">— tocá uno o más medios</span></div>
-          <div class="grid grid-cols-3 gap-2">
-            ${(state.paymentMethods || []).map(m => {
-              const on = reg.some(p => p.method_id === m.id);
-              return `<button type="button" data-quick="${escapeHtml(m.id)}" title="${escapeHtml(m.name)}" aria-pressed="${on}" class="relative flex flex-col items-center gap-1 p-2 rounded-xl border-2 transition-all hover:border-[#d82f1e] hover:bg-[#fff8f4] dark:hover:bg-[#2a2018] ${on ? 'border-[#d82f1e] bg-[#fff1e6] dark:bg-[#2a2018]' : 'border-[#f5dfca] dark:border-[#3a2e24]'}">
-                ${on ? '<span class="material-symbols-outlined absolute top-1 right-1 text-[16px] text-[#d82f1e]">check_circle</span>' : ''}
-                ${payLogoHtml(m, { size: 34, w: 64, rounded: 8 })}
-                <span class="text-[11px] font-bold leading-tight text-center text-[#241a0d] dark:text-[#fff1e6] line-clamp-2">${escapeHtml(m.name)}</span>
-              </button>`;
-            }).join('')}
-          </div>
-        </div>
         <div>
           <div class="flex items-center justify-between mb-1">
             <div class="text-xs font-bold text-[#7d6c5c] uppercase">Formas de pago (podés combinar)</div>
@@ -813,12 +808,13 @@ async function openCobroModal(root) {
         <button type="button" data-cobrar ${canConfirm ? '' : 'disabled'} class="w-full ing-btn-primary text-base py-3 flex items-center justify-center gap-2 ${canConfirm ? '' : 'opacity-50 cursor-not-allowed'}">
           <span class="material-symbols-outlined">check_circle</span> Cobrar y confirmar venta
         </button>`}
+      </div>
       </div>`;
   };
 
   await openModal({
-    title: 'Cobro',
-    size: 'sm',
+    title: 'Medio de pago',
+    size: 'full',
     bodyHTML: `<div id="cobro-body">${bodyHTML()}</div>`,
     footerHTML: `<button class="ing-btn-secondary" data-act="cancel">Cancelar</button>`,
     onOpen: (el, close) => {
@@ -854,6 +850,20 @@ async function openCobroModal(root) {
           persistDraft(); redraw();
           if (focusIdx >= 0) { const inp = el.querySelector(`[data-pay-amount="${focusIdx}"]`); if (inp) { inp.focus(); inp.select(); } }
         }));
+        el.querySelector('[data-vale]')?.addEventListener('click', () => {
+          // El vale cubre hasta lo que falta sin contar los otros medios (que se reacomodan después).
+          applyVale(root, sale, totals, {
+            pending: restFor(),
+            after: () => {
+              const rest = restFor();
+              sale.payments = sale.payments.filter(p => isFixedPay(p) || p.method_id); // fuera filas vacías
+              const left = regular();
+              if (left.length === 1) left[0].amount = rest;
+              if (!left.length && rest > 0.01) sale.payments.push({ method_id: '', promo_id: null, promo_set: false, amount: rest });
+              persistDraft(); redraw();
+            },
+          });
+        });
         el.querySelector('[data-add]')?.addEventListener('click', () => {
           const paid = round2((sale.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0));
           sale.payments.push({ method_id: '', promo_id: null, promo_set: false, amount: round2(Math.max(0, totals.total - paid)) });
@@ -1357,11 +1367,11 @@ function escapeHtml(s) {
 // Aplica un VALE (nota de crédito) como medio de pago: pide el código, lo valida
 // contra el backend (no usado, no vencido) y lo agrega por el monto pendiente
 // (nunca más que el valor del vale → no genera vuelto en efectivo).
-async function applyVale(root, sale, totals) {
+async function applyVale(root, sale, totals, opts = {}) {
   sale.payments = sale.payments || [];
   if (sale.payments.some(p => p.method_id === 'credit_note')) { toast('Ya hay un vale aplicado en esta venta', 'warn'); return; }
   const paid = sale.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const pending = round2((totals.total || 0) - paid);
+  const pending = opts.pending != null ? round2(opts.pending) : round2((totals.total || 0) - paid);
   if (pending <= 0.01) { toast('La venta ya está paga', 'warn'); return; }
   await openModal({
     title: 'Usar vale (nota de crédito)',
@@ -1382,7 +1392,7 @@ async function applyVale(root, sale, totals) {
           const amount = round2(Math.min(Number(cn.amount) || 0, pending));
           sale.payments.push({ method_id: 'credit_note', amount, credit_note_id: cn.id, code: cn.code });
           close(true);
-          persistDraft(); renderCart(root);
+          if (opts.after) opts.after(); else { persistDraft(); renderCart(root); }
           toast(`Vale ${cn.code} aplicado (${money(amount)})`, 'success');
         } catch (e) {
           msg.textContent = e.message || 'Vale inválido';
