@@ -377,11 +377,11 @@ function rowHTML(e) {
 
   let detail = '';
   if (isReturn) {
-    const ri = (e.returnedItems || []).map(it => lineItem(it, 'Devuelto')).join('');
-    const ti = (e.takenItems || []).map(it => lineItem(it, 'Llevado')).join('');
+    const ri = (e.returnedItems || []).length ? itemsTable(e.returnedItems, 'Devuelto') : '';
+    const ti = (e.takenItems || []).length ? itemsTable(e.takenItems, 'Llevado') : '';
     detail = `
-      ${ri ? `<div class="text-xs font-black uppercase tracking-wider text-[#7d6c5c] mb-1">Productos devueltos</div>${ri}` : ''}
-      ${ti ? `<div class="text-xs font-black uppercase tracking-wider text-[#7d6c5c] mt-2 mb-1">Productos llevados (canje)</div>${ti}` : ''}
+      ${ri ? `<div class="text-xs font-black uppercase tracking-wider text-[#7d6c5c] mb-2">Productos devueltos</div>${ri}` : ''}
+      ${ti ? `<div class="text-xs font-black uppercase tracking-wider text-[#7d6c5c] mt-4 mb-2">Productos llevados (canje)</div>${ti}` : ''}
       ${(() => {
         // Mostramos la diferencia desde la óptica del cliente: >0 = el cliente paga,
         // <0 = se le devuelve. (El backend guarda devuelto−llevado, con el signo opuesto;
@@ -397,9 +397,10 @@ function rowHTML(e) {
       </div>`;
       })()}`;
   } else {
-    const items = (e.items || []).map(it => lineItem(it)).join('');
+    const items = (e.items || []).length ? itemsTable(e.items) : '';
     detail = `
       ${items || '<div class="text-sm text-[#7d6c5c] py-1">Sin items</div>'}
+      <div class="mt-3"></div>
       ${e.mlOrderNumber ? `<div class="flex justify-between items-center gap-3 pt-2 mt-1 border-t border-[#fff1e6] dark:border-[#2a2018]">
         <span class="text-xs font-black uppercase tracking-wider text-[#7d6c5c]">N° de venta en Mercado Libre</span>
         ${channelNumber(e.mlOrderNumber, e.mlOrderUrl, 'Abrir esta venta en Mercado Libre (otra pestaña)')}
@@ -433,9 +434,9 @@ function rowHTML(e) {
         <span class="hidden md:block text-sm text-[#241a0d] dark:text-[#fff1e6]">${escapeHtml(payLabel(e))}${combinado}</span>
         ${amountHTML}
       </button>
-      <div data-detail="${e.id}" class="${open ? '' : 'hidden'} px-4 md:px-12 pb-3">
+      <div data-detail="${e.id}" class="${open ? '' : 'hidden'} bg-[#fffdfb] dark:bg-[#1c150e] border-t border-[#fff1e6] dark:border-[#2a2018] px-4 py-4">
         <div class="md:hidden mb-2 text-xs text-[#7d6c5c]"><b>Pago:</b> ${escapeHtml(payLabel(e))}</div>
-        <div class="bg-[#fffdfb] dark:bg-[#1c150e] border border-[#fff1e6] dark:border-[#2a2018] rounded-xl px-3 py-2">${detail}</div>
+        ${detail}
       </div>
     </div>`;
 }
@@ -449,17 +450,33 @@ function channelNumber(number, url, title) {
   return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(title)}" class="${cls} text-[#d82f1e] underline decoration-dotted underline-offset-2 hover:decoration-solid">#${escapeHtml(number)}<span class="material-symbols-outlined align-middle ml-0.5" style="font-size:15px">open_in_new</span></a>`;
 }
 
+// Detalle de una venta en forma de tabla: Producto | Unidades | Precio unitario | Total,
+// con la foto grande al lado del nombre (tocarla la abre en grande).
+const ITEM_COLS = 'grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_110px_160px_160px] gap-x-4 items-center';
+function itemsHead() {
+  return `<div class="hidden md:${ITEM_COLS} px-4 py-2.5 bg-[#fff8f4] dark:bg-[#241a0d] text-sm font-bold text-[#241a0d] dark:text-[#fff1e6]">
+    <span>Producto</span><span class="text-center">Unidades</span><span class="text-right">Precio unitario</span><span class="text-right">Total</span>
+  </div>`;
+}
 function lineItem(it, badge) {
-  const b = badge ? `<span class="text-[0.6rem] font-bold uppercase text-[#7d6c5c] mr-1">${badge}</span>` : '';
+  const b = badge ? `<span class="text-[0.6rem] font-black uppercase bg-[#fff1e6] text-[#7d6c5c] px-1.5 py-0.5 rounded-full mr-1 align-middle">${badge}</span>` : '';
+  const total = it.subtotal != null ? it.subtotal : it.qty * it.unitPrice;
   return `
-    <div class="flex justify-between items-start gap-3 py-1.5 border-b border-[#fff8f4] dark:border-[#241a0d] last:border-0">
-      ${thumbBox('v', it.variantId, { zoom: true, title: it.name || '' })}
-      <div class="min-w-0 flex-1">
-        <div class="text-sm text-[#241a0d] dark:text-[#fff1e6] break-words leading-tight">${b}${escapeHtml(it.name || '')}</div>
-        <div class="text-xs text-[#7d6c5c]">${it.qty} × ${money(it.unitPrice)} c/u</div>
+    <div class="${ITEM_COLS} px-4 py-3 border-t border-[#fff1e6] dark:border-[#2a2018] first:border-t-0">
+      <div class="flex items-center gap-4 min-w-0">
+        ${thumbBox('v', it.variantId, { size: 'w-20 h-20', zoom: true, title: it.name || '' })}
+        <div class="min-w-0">
+          <div class="font-bold text-[#241a0d] dark:text-[#fff1e6] break-words leading-snug">${b}${escapeHtml(it.name || '')}</div>
+          <div class="text-sm text-[#7d6c5c] mt-0.5">${it.qty}x ${money(it.unitPrice)}</div>
+        </div>
       </div>
-      <div class="text-sm font-bold text-[#241a0d] dark:text-[#fff1e6] whitespace-nowrap">${money(it.subtotal != null ? it.subtotal : it.qty * it.unitPrice)}</div>
+      <div class="hidden md:block text-center text-[#241a0d] dark:text-[#fff1e6]">${it.qty}</div>
+      <div class="hidden md:block text-right text-[#241a0d] dark:text-[#fff1e6] whitespace-nowrap">${money(it.unitPrice)}</div>
+      <div class="text-right font-bold text-[#241a0d] dark:text-[#fff1e6] whitespace-nowrap">${money(total)}</div>
     </div>`;
+}
+function itemsTable(list, badge) {
+  return `<div class="rounded-xl border border-[#fff1e6] dark:border-[#2a2018] overflow-hidden bg-white dark:bg-[#1c150e]">${itemsHead()}${list.map(it => lineItem(it, badge)).join('')}</div>`;
 }
 
 function wire(el) {
