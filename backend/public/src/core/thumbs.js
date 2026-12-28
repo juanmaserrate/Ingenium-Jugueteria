@@ -1,0 +1,70 @@
+// Fotos (miniaturas) de productos para mostrar al lado de cada producto en las pantallas
+// (carrito del POS, detalle de una venta). La dirección de la foto ya está guardada en cada
+// producto: acá solo se pide al servidor la de los productos que se están viendo y se
+// recuerda en memoria mientras el sistema está abierto. No guarda nada nuevo.
+//
+// Uso:  html += thumbBox('p', productId)      // por producto
+//       html += thumbBox('v', variantId)      // por variante vendida (las ventas guardan esa)
+//       ...después de poner el html en pantalla:  loadThumbs(contenedor)
+
+import { api } from './api.js';
+
+const cache = { p: new Map(), v: new Map() }; // id -> url
+// Los que no tienen foto se vuelven a preguntar recién a los 5 minutos (no en cada redibujo).
+const missAt = { p: new Map(), v: new Map() };
+const MISS_MS = 5 * 60_000;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Las fotos de Tienda Nube se piden en tamaño chico (su CDN acepta el sufijo -240-0).
+const small = (u) => String(u || '').replace(/-(\d+)-(\d+)\.(webp|jpe?g|png)(\?.*)?$/i, '-240-0.$3');
+const safe = (u) => (/^https?:\/\/[^\s"'<>]+$/i.test(String(u || '')) || /^\/[^\s"'<>]*$/.test(String(u || '')) ? String(u) : '');
+
+const EMPTY = '<span class="material-symbols-outlined text-[#e3ceba]" style="font-size:22px">image</span>';
+
+// Recuadro con la foto. kind: 'p' (producto) o 'v' (variante). Si la foto ya se conoce sale
+// puesta de entrada (sin parpadeo al redibujar); si no, queda el ícono hasta que loadThumbs la traiga.
+// link: al tocar la foto se abre en grande en otra pestaña.
+export function thumbBox(kind, id, { size = 'w-12 h-12', link = false } = {}) {
+  const box = `${size} flex-none rounded-lg border border-[#fff1e6] dark:border-[#2a2018] bg-white overflow-hidden relative flex items-center justify-center`;
+  if (!id || !cache[kind]) return `<div class="${box}">${EMPTY}</div>`;
+  const url = safe(cache[kind].get(id));
+  const img = url
+    ? `<img src="${esc(small(url))}" data-full="${esc(url)}" data-painted="1" alt="" loading="lazy" onerror="if(this.src!==this.dataset.full){this.src=this.dataset.full}else{this.style.visibility='hidden'}" class="w-full h-full object-contain absolute inset-0 bg-white" />`
+    : `<img data-thumb-kind="${kind}" data-thumb-id="${esc(id)}" alt="" loading="lazy" class="w-full h-full object-contain absolute inset-0 bg-white opacity-0" />`;
+  if (link) return `<a data-thumb-link ${url ? `href="${esc(url)}"` : ''} target="_blank" rel="noopener noreferrer" title="Ver la foto en grande" class="${box}">${EMPTY}${img}</a>`;
+  return `<div class="${box}">${EMPTY}${img}</div>`;
+}
+
+function paint(root) {
+  root.querySelectorAll('img[data-thumb-kind]').forEach((img) => {
+    const url = safe(cache[img.dataset.thumbKind]?.get(img.dataset.thumbId));
+    if (!url || img.dataset.painted) return;
+    img.dataset.painted = '1';
+    img.onerror = () => { if (img.src !== url && !img.dataset.retried) { img.dataset.retried = '1'; img.src = url; } else img.classList.add('opacity-0'); };
+    img.onload = () => img.classList.remove('opacity-0');
+    img.src = small(url);
+    const a = img.closest('a[data-thumb-link]');
+    if (a) a.href = url;
+  });
+}
+
+// Trae las fotos que falten de los recuadros que hay dentro de `root` y las pinta.
+export async function loadThumbs(root) {
+  if (!root) return;
+  paint(root);
+  const need = { p: new Set(), v: new Set() };
+  root.querySelectorAll('img[data-thumb-kind]').forEach((img) => {
+    const k = img.dataset.thumbKind, id = img.dataset.thumbId;
+    if (need[k] && id && !cache[k].has(id) && Date.now() - (missAt[k].get(id) || 0) > MISS_MS) need[k].add(id);
+  });
+  for (const k of ['p', 'v']) {
+    const ids = [...need[k]];
+    for (let i = 0; i < ids.length; i += 300) {
+      const part = ids.slice(i, i + 300);
+      try {
+        const res = await api('/api/products/thumbs', { method: 'POST', body: k === 'p' ? { ids: part } : { variantIds: part } });
+        for (const id of part) { if (res && res[id]) cache[k].set(id, res[id]); else missAt[k].set(id, Date.now()); }
+      } catch { /* sin conexión o sin fotos: la pantalla funciona igual */ }
+    }
+  }
+  if (root.isConnected !== false) paint(root);
+}

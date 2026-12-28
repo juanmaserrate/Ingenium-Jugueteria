@@ -10,6 +10,7 @@ import * as Settings from '../repos/settings.js';
 import { money, fmtDateTime, todayKey } from '../core/format.js';
 import { activeBranchId, isAdmin } from '../core/auth.js';
 import { toast } from '../core/notifications.js';
+import { thumbBox, loadThumbs } from '../core/thumbs.js';
 import { on, EV } from '../core/events.js';
 import { openModal, confirmModal } from '../components/modal.js';
 import { multiFilterHtml, mountMultiFilter } from '../components/multifilter.js';
@@ -153,12 +154,10 @@ async function load(el) {
   state.brMap = Object.fromEntries((branches || []).map(b => [b.id, b.name]));
   // variantId -> nombre legible (para el detalle de las devoluciones, que sólo guardan variantId)
   state.vName = {};
-  state.vProd = {}; // variantId -> productId (para la foto de cada producto)
   for (const p of (products || [])) {
     for (const v of (p.variants || [])) {
       const suf = v.name && v.name !== 'default' ? ` · ${v.name}` : '';
       state.vName[v.id] = `${p.name}${suf}`;
-      state.vProd[v.id] = p.id;
     }
   }
 
@@ -180,7 +179,7 @@ async function load(el) {
     amount: s.total || 0,
     items: (s.items || []).map(it => ({
       name: `${it.productNameSnap}${it.variantNameSnap && it.variantNameSnap !== 'default' ? ` · ${it.variantNameSnap}` : ''}`,
-      productId: state.vProd[it.variantId] || '',
+      variantId: it.variantId || '',
       qty: it.qty, unitPrice: it.unitPrice, subtotal: it.subtotal,
     })),
     raw: s,
@@ -192,8 +191,8 @@ async function load(el) {
     customerName: '', payments: r.payments || [],
     amount: -(r.returnedTotal || 0), // negativo: descuenta del facturado
     returnedTotal: r.returnedTotal || 0, takenTotal: r.takenTotal || 0, difference: r.difference || 0,
-    returnedItems: (r.returnedItems || []).map(it => ({ name: state.vName[it.variantId] || it.variantId, productId: state.vProd[it.variantId] || '', qty: it.qty, unitPrice: it.unitPrice })),
-    takenItems: (r.takenItems || []).map(it => ({ name: state.vName[it.variantId] || it.variantId, productId: state.vProd[it.variantId] || '', qty: it.qty, unitPrice: it.unitPrice })),
+    returnedItems: (r.returnedItems || []).map(it => ({ name: state.vName[it.variantId] || it.variantId, variantId: it.variantId || '', qty: it.qty, unitPrice: it.unitPrice })),
+    takenItems: (r.takenItems || []).map(it => ({ name: state.vName[it.variantId] || it.variantId, variantId: it.variantId || '', qty: it.qty, unitPrice: it.unitPrice })),
     raw: r,
   }));
 
@@ -443,56 +442,11 @@ function channelNumber(number, url, title) {
   return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(title)}" class="${cls} text-[#d82f1e] underline decoration-dotted underline-offset-2 hover:decoration-solid">#${escapeHtml(number)}<span class="material-symbols-outlined align-middle ml-0.5" style="font-size:15px">open_in_new</span></a>`;
 }
 
-// ---- Fotos de los productos en el detalle ----
-// La dirección de la foto ya está guardada en cada producto: se pide al servidor recién al
-// desplegar una venta (solo sus productos) y queda en memoria mientras la pantalla está abierta.
-const _thumbs = new Map(); // productId -> url | null
-const smallImg = (u) => String(u || '').replace(/-(\d+)-(\d+)\.(webp|jpe?g|png)(\?.*)?$/i, '-240-0.$3');
-function paintThumbs(root) {
-  root.querySelectorAll('img[data-thumb]').forEach((img) => {
-    const url = _thumbs.get(img.dataset.thumb);
-    if (!url || img.dataset.painted) return;
-    img.dataset.painted = '1';
-    img.onerror = () => { if (img.src !== url) img.src = url; else img.classList.add('opacity-0'); };
-    img.onload = () => { img.classList.remove('opacity-0'); img.nextElementSibling?.classList.add('hidden'); };
-    img.src = smallImg(url);
-    const a = img.closest('a[data-thumb-link]');
-    if (a) a.href = url;
-  });
-}
-async function loadThumbsFor(root, entryIds) {
-  const ids = new Set();
-  for (const id of entryIds) {
-    const e = state.entries.find(x => x.id === id);
-    if (!e) continue;
-    for (const it of [...(e.items || []), ...(e.returnedItems || []), ...(e.takenItems || [])]) if (it.productId) ids.add(it.productId);
-  }
-  paintThumbs(root);
-  const need = [...ids].filter(id => !_thumbs.has(id));
-  for (let i = 0; i < need.length; i += 300) {
-    const part = need.slice(i, i + 300);
-    try {
-      const res = await api('/api/products/thumbs', { method: 'POST', body: { ids: part } });
-      for (const id of part) if (res && res[id]) _thumbs.set(id, res[id]);
-    } catch { /* sin fotos: el detalle se ve igual */ }
-  }
-  paintThumbs(root);
-}
-
-function thumbHtml(it) {
-  const box = 'w-12 h-12 flex-none rounded-lg border border-[#fff1e6] dark:border-[#2a2018] bg-white overflow-hidden relative flex items-center justify-center';
-  const empty = '<span class="material-symbols-outlined text-[#e3ceba]" style="font-size:22px">image</span>';
-  if (!it.productId) return `<div class="${box}">${empty}</div>`;
-  return `<a data-thumb-link target="_blank" rel="noopener noreferrer" title="Ver la foto en grande" class="${box}">
-      <img data-thumb="${escapeHtml(it.productId)}" alt="" loading="lazy" class="w-full h-full object-contain opacity-0 absolute inset-0" />${empty}
-    </a>`;
-}
-
 function lineItem(it, badge) {
   const b = badge ? `<span class="text-[0.6rem] font-bold uppercase text-[#7d6c5c] mr-1">${badge}</span>` : '';
   return `
     <div class="flex justify-between items-start gap-3 py-1.5 border-b border-[#fff8f4] dark:border-[#241a0d] last:border-0">
-      ${thumbHtml(it)}
+      ${thumbBox('v', it.variantId, { link: true })}
       <div class="min-w-0 flex-1">
         <div class="text-sm text-[#241a0d] dark:text-[#fff1e6] break-words leading-tight">${b}${escapeHtml(it.name || '')}</div>
         <div class="text-xs text-[#7d6c5c]">${it.qty} × ${money(it.unitPrice)} c/u</div>
@@ -558,10 +512,10 @@ function wire(el) {
     const willOpen = state.expanded.has(id) ? (state.expanded.delete(id), false) : (state.expanded.add(id), true);
     if (detail) detail.classList.toggle('hidden', !willOpen);
     if (chev) chev.classList.toggle('rotate-90', willOpen);
-    if (willOpen && detail) loadThumbsFor(detail, [id]);
+    if (willOpen && detail) loadThumbs(detail); // fotos de los productos de esa venta
   }));
   // Las ventas que ya estaban desplegadas (al filtrar o recargar la lista) vuelven con su foto.
-  if (state.expanded.size) loadThumbsFor(el, [...state.expanded]);
+  el.querySelectorAll('[data-detail]:not(.hidden)').forEach(d => loadThumbs(d));
 
   el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', () => {
     const e = state.entries.find(x => x.id === b.dataset.print);

@@ -16,6 +16,7 @@ import { toast } from '../core/notifications.js';
 import { activeBranchId, currentSession } from '../core/auth.js';
 import { on, EV } from '../core/events.js';
 import { payLogoHtml } from '../components/pay-logos.js';
+import { thumbBox, loadThumbs } from '../core/thumbs.js';
 import { loadPaymentMethods as loadSenaMethods } from './senas-ui.js';
 
 // Candado anti doble-submit: evita que un doble click / F9 repetido dispare
@@ -334,6 +335,7 @@ function renderSearchResults(root) {
         const st = state.stocks.find(s => s.product_id === p.id && s.branch_id === br);
         const qty = st?.qty || 0;
         return `<button data-pid="${p.id}" class="w-full flex items-center justify-between gap-3 px-3 py-2 hover:bg-[#fff8f4] text-left">
+          ${thumbBox('p', p.id)}
           <div class="flex-1 min-w-0">
             <div class="font-bold text-sm text-[#241a0d] break-words leading-tight">${p.name}</div>
             <div class="text-xs text-[#7d6c5c] font-mono break-all">${p.code} · Stock: <span class="${qty <= 0 ? 'text-red-600 font-bold' : ''}">${qty}</span></div>
@@ -349,6 +351,7 @@ function renderSearchResults(root) {
     const p = state.products.find(x => x.id === b.dataset.pid);
     if (p) pickAndAdd(p, root);
   }));
+  loadThumbs(box); // fotos de los productos encontrados
 }
 
 // ===== Cart =====
@@ -449,6 +452,7 @@ function renderCart(root) {
     container.querySelectorAll('[data-item-discount]').forEach(inp => inp.addEventListener('change', () => { const i = Number(inp.dataset.itemDiscount); sale.items[i].discount_pct = Math.min(100, Math.max(0, Number(inp.value) || 0)); sale.items[i].subtotal = Sales.computeItemSubtotal(sale.items[i]); persistDraft(); renderCart(root); }));
     container.querySelectorAll('[data-item-remove]').forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.itemRemove); sale.items.splice(i, 1); persistDraft(); renderCart(root); }));
     container.querySelectorAll('[data-item-edit-price]').forEach(el => el.addEventListener('dblclick', () => { const i = Number(el.dataset.itemEditPrice); editItemPrice(root, i); }));
+    loadThumbs(container); // fotos de los productos del carrito
   }
 
   renderSide(root, totals);
@@ -458,9 +462,12 @@ function cartRow(it, i) {
   return `
     <div class="grid grid-cols-[40px_1fr_120px_150px_90px_150px_40px] gap-3 px-4 py-2 items-center hover:bg-[#fff8f4]">
       <div class="text-xs font-bold text-[#7d6c5c]">${i + 1}</div>
-      <div class="min-w-0">
-        <div class="font-bold text-sm text-[#241a0d] break-words leading-tight">${it.name}</div>
-        <div class="text-[10px] text-[#7d6c5c] font-mono break-all">${it.code || ''}</div>
+      <div class="min-w-0 flex items-center gap-3">
+        ${thumbBox('p', it.manual ? '' : it.product_id, { size: 'w-14 h-14' })}
+        <div class="min-w-0">
+          <div class="font-bold text-sm text-[#241a0d] break-words leading-tight">${it.name}</div>
+          <div class="text-[10px] text-[#7d6c5c] font-mono break-all">${it.code || ''}</div>
+        </div>
       </div>
       <div class="flex items-center justify-center gap-1">
         <button data-item-qty-minus="${i}" class="w-8 h-8 rounded-md bg-[#fff1e6] text-[#7d6c5c] hover:bg-[#d82f1e] hover:text-white flex items-center justify-center font-bold">−</button>

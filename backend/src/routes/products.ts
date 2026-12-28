@@ -70,9 +70,13 @@ export async function productsRoutes(app: FastifyInstance) {
 
   // Miniaturas (1ra foto) de una tanda de productos: la grilla de Inventario las pide de a página.
   app.post('/products/thumbs', async (req) => {
-    const b = z.object({ ids: z.array(z.string().max(60)).min(1).max(300) }).parse(req.body ?? {});
-    const { thumbsFor } = await import('../services/thumbs.js');
-    return thumbsFor(b.ids);
+    // ids = productos (grilla de Inventario); variantIds = variantes (detalle de una venta).
+    const b = z.object({
+      ids: z.array(z.string().max(60)).min(1).max(300).optional(),
+      variantIds: z.array(z.string().max(60)).min(1).max(300).optional(),
+    }).refine((v) => !!v.ids !== !!v.variantIds, 'Mandar ids o variantIds').parse(req.body ?? {});
+    const { thumbsFor, thumbsForVariants } = await import('../services/thumbs.js');
+    return b.variantIds ? thumbsForVariants(b.variantIds) : thumbsFor(b.ids!);
   });
   // Carga inicial de miniaturas desde Tienda Nube (una vez; después se mantienen solas).
   app.post('/products/thumbs/backfill', { preHandler: requireRole('admin') }, async () => {

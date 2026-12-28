@@ -63,6 +63,17 @@ export async function thumbsFor(ids: string[]): Promise<Record<string, string | 
   return out;
 }
 
+// Lo mismo, pero pidiendo por VARIANTE (las ventas guardan la variante vendida, no el producto).
+// Devuelve la foto del producto de cada variante.
+export async function thumbsForVariants(variantIds: string[]): Promise<Record<string, string | null>> {
+  const vars = await prisma.variant.findMany({ where: { id: { in: variantIds } }, select: { id: true, productId: true } });
+  if (!vars.length) return {};
+  const byProduct = await thumbsFor([...new Set(vars.map((v) => v.productId))]);
+  const out: Record<string, string | null> = {};
+  for (const v of vars) out[v.id] = byProduct[v.productId] ?? null;
+  return out;
+}
+
 // --- Carga inicial desde Tienda Nube ---
 type Job = { status: 'running' | 'done' | 'error'; startedAt: string; finishedAt: string | null; pages: number; seen: number; updated: number; withoutPhoto: number; local: number; message: string | null };
 let job: Job | null = null;
