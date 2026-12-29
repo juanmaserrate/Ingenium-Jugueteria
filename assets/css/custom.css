@@ -316,3 +316,30 @@ html.sb-collapsed #sidebar #btn-new-sale { padding-left: 0; padding-right: 0; }
 #router-outlet:is([data-route="/pos"], [data-route="/ventas"]) .text-3xl { font-size: 2.15rem; line-height: 2.6rem; }
 #router-outlet:is([data-route="/pos"], [data-route="/ventas"]) .ing-filter { font-size: .975rem; }
 #router-outlet:is([data-route="/pos"], [data-route="/ventas"]) .ing-input { font-size: 1.1rem; }
+
+/* Oso de la marca junto al logo del menú: balanceo en 3D (gira y flota apenas). Cada vez que
+   el menú se redibuja arranca desde donde iba (animation-delay negativo puesto en el <img>). */
+#sidebar .sb-bear-wrap { perspective: 380px; display: inline-flex; flex: none; margin-left: -6px; margin-right: 2px; }
+#sidebar .sb-bear {
+  width: 46px; height: 46px; object-fit: contain; user-select: none;
+  transform-style: preserve-3d; will-change: transform;
+  filter: drop-shadow(0 5px 5px rgba(36,26,13,.28));
+  animation: sbBear3d 6s ease-in-out infinite;
+}
+@keyframes sbBear3d {
+  0%, 100% { transform: translateY(0) rotateY(-28deg) rotateX(5deg) rotateZ(-3deg); }
+  25%      { transform: translateY(-4px) rotateY(0deg) rotateX(-4deg) rotateZ(0deg) scale(1.04); }
+  50%      { transform: translateY(0) rotateY(28deg) rotateX(5deg) rotateZ(3deg); }
+  75%      { transform: translateY(-4px) rotateY(0deg) rotateX(-4deg) rotateZ(0deg) scale(1.04); }
+}
+/* Al pasar el mouse da una vuelta completa. */
+#sidebar .sb-bear-wrap:hover .sb-bear { animation: sbBearSpin .9s cubic-bezier(.3,.7,.3,1) 1; }
+@keyframes sbBearSpin {
+  0%   { transform: rotateY(0deg) scale(1); }
+  50%  { transform: rotateY(180deg) scale(1.18) translateY(-3px); }
+  100% { transform: rotateY(360deg) scale(1); }
+}
+html.sb-collapsed #sidebar .sb-bear-wrap { margin: 0; }
+html.sb-collapsed #sidebar .sb-bear { width: 40px; height: 40px; }
+html.dark #sidebar .sb-bear { filter: drop-shadow(0 5px 6px rgba(0,0,0,.55)); }
+@media (prefers-reduced-motion: reduce) { #sidebar .sb-bear, #sidebar .sb-bear-wrap:hover .sb-bear { animation: none; } }

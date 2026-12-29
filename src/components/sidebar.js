@@ -118,8 +118,8 @@ export function mountSidebar(el, { onLogout }) {
     el.innerHTML = `
       <div class="sb-head px-6 mb-3">
         <div class="flex items-center gap-1">
+          <span class="sb-bear-wrap" aria-hidden="true"><img class="sb-bear" src="./assets/img/oso-128.png" alt="" width="46" height="46" draggable="false" style="animation-delay:-${((Date.now() % 6000) / 1000).toFixed(2)}s" /></span>
           <span class="sb-brand text-2xl font-black tracking-tighter text-[#d82f1e]">Ingenium</span>
-          <span class="sb-mini text-2xl font-black text-[#d82f1e]">I</span>
           <button id="sb-toggle" type="button" class="ml-auto p-1.5 rounded-full text-[#7d6c5c] dark:text-[#c9b6a4] hover:bg-[#f5dfca] dark:hover:bg-[#2a2018] transition-all" title="${collapsed() ? 'Expandir menú' : 'Contraer menú'}" aria-label="${collapsed() ? 'Expandir menú' : 'Contraer menú'}">
             <span class="material-symbols-outlined text-[20px]">${collapsed() ? 'left_panel_open' : 'left_panel_close'}</span>
           </button>
