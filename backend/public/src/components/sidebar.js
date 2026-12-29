@@ -112,13 +112,35 @@ function setCollapsed(on) {
   try { localStorage.setItem(SB_KEY, on ? '1' : '0'); } catch { /* sin storage: no se recuerda */ }
 }
 
+// Oso de la marca junto al logo. Es UN solo nodo que se conserva cuando el menú se redibuja
+// (cambio de pantalla, contadores): así la imagen no se vuelve a cargar. Al reinsertarlo el
+// navegador arranca las animaciones de cero; syncBear las ata al reloj de la página (inicio
+// en 0), así la posición depende solo de la hora y sigue exactamente por donde iba.
+let bearEl = null;
+function bearNode() {
+  if (!bearEl) {
+    bearEl = document.createElement('span');
+    bearEl.className = 'ing-bear';
+    bearEl.setAttribute('aria-hidden', 'true');
+    bearEl.innerHTML = '<span class="ing-bear__float"><span class="ing-bear__tilt"><span class="ing-bear__spin"><img src="./assets/img/oso-128.png" alt="" width="46" height="46" draggable="false" decoding="sync" /></span></span></span>';
+  }
+  return bearEl;
+}
+function syncBear() {
+  try {
+    for (const a of bearEl.getAnimations({ subtree: true })) {
+      if (a.animationName !== 'ingBearSpin') a.startTime = 0;
+    }
+  } catch { /* navegador sin esa función: se mueve igual, solo que arranca de cero */ }
+}
+
 export function mountSidebar(el, { onLogout }) {
   const render = () => {
     const path = location.hash.slice(1) || '/dashboard';
     el.innerHTML = `
       <div class="sb-head px-6 mb-3">
         <div class="flex items-center gap-1">
-          <span class="sb-bear-wrap" aria-hidden="true"><img class="sb-bear" src="./assets/img/oso-128.png" alt="" width="46" height="46" draggable="false" style="animation-delay:-${((Date.now() % 6000) / 1000).toFixed(2)}s" /></span>
+          <span data-bear-slot></span>
           <span class="sb-brand text-2xl font-black tracking-tighter text-[#d82f1e]">Ingenium</span>
           <button id="sb-toggle" type="button" class="ml-auto p-1.5 rounded-full text-[#7d6c5c] dark:text-[#c9b6a4] hover:bg-[#f5dfca] dark:hover:bg-[#2a2018] transition-all" title="${collapsed() ? 'Expandir menú' : 'Contraer menú'}" aria-label="${collapsed() ? 'Expandir menú' : 'Contraer menú'}">
             <span class="material-symbols-outlined text-[20px]">${collapsed() ? 'left_panel_open' : 'left_panel_close'}</span>
@@ -140,6 +162,8 @@ export function mountSidebar(el, { onLogout }) {
         </a>
       </div>
     `;
+    el.querySelector('[data-bear-slot]').replaceWith(bearNode());
+    syncBear();
     el.querySelector('#btn-logout').addEventListener('click', (e) => {
       e.preventDefault();
       onLogout && onLogout();
