@@ -144,25 +144,12 @@ export function requireAuth() {
   return currentSession();
 }
 
-// Sucursal "activa" desde el topbar (un admin puede cambiar sin relogear).
-// Por defecto, la sucursal del usuario logueado.
-const ACTIVE_BRANCH_KEY = 'ingenium_active_branch';
+// Sucursal activa: siempre la sucursal con la que se ingresó. Antes el administrador podía
+// cambiarla con un selector y la elección quedaba guardada en el navegador; el selector se
+// sacó, así que esa elección vieja se borra para que ninguna PC quede en otra sucursal.
+try { localStorage.removeItem('ingenium_active_branch'); } catch { /* sin storage */ }
 export function activeBranchId() {
-  const explicit = localStorage.getItem(ACTIVE_BRANCH_KEY);
-  if (explicit) return explicit;
   return currentSession()?.branch_id;
-}
-export async function setActiveBranch(branchId) {
-  if (!branchId) throw new Error('Sucursal inválida');
-  const b = await get('branches', branchId);
-  if (!b) throw new Error('Sucursal no encontrada');
-  const session = currentSession();
-  // Un admin puede cambiar; otros roles quedan ceñidos a su sucursal asignada
-  if (session && session.role !== 'admin' && session.branch_id !== branchId) {
-    throw new Error('No tenés permiso para cambiar de sucursal');
-  }
-  localStorage.setItem(ACTIVE_BRANCH_KEY, branchId);
-  return b;
 }
 
 export async function listBranches() {

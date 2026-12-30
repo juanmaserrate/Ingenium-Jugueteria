@@ -1,5 +1,5 @@
 // Topbar: estado de caja, actualizar, tema, avisos y usuario. (El nombre de la pantalla y el
-// selector de sucursal se sacaron de acá: la sucursal se cambia desde el menú de la izquierda.)
+// selector de sucursal se sacaron: cada usuario opera en la sucursal con la que ingresó.)
 
 import * as Auth from '../core/auth.js';
 import * as Notif from '../core/notifications.js';
@@ -91,7 +91,6 @@ export async function mountTopbar(el) {
     if (mySeq !== renderSeq) return; // hubo otro render más nuevo mientras se consultaba
     const unread = unreadList.length;
     const currentBranch = branches.find(b => b.id === Auth.activeBranchId());
-    // El alternador de sucursal (solo admin) está en el menú de la izquierda (sidebar.js).
 
     el.innerHTML = `
       <div class="flex items-center gap-5 ml-auto">

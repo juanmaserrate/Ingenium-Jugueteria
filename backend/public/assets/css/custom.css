@@ -295,8 +295,6 @@ html.sb-collapsed #sidebar .sb-label,
 html.sb-collapsed #sidebar .sb-section,
 html.sb-collapsed #sidebar .sb-brand { display: none !important; }
 html.sb-collapsed #sidebar .sb-mini { display: inline; }
-html.sb-collapsed #sidebar .sb-branches { flex-direction: column; margin-left: .5rem; margin-right: .5rem; border-radius: 1.25rem; }
-html.sb-collapsed #sidebar .sb-branch { padding-left: 0; padding-right: 0; }
 html.sb-collapsed #sidebar .sb-head { padding-left: .5rem; padding-right: .5rem; }
 html.sb-collapsed #sidebar .sb-head > div { flex-direction: column; gap: .25rem; }
 html.sb-collapsed #sidebar .sb-head #sb-toggle { margin-left: 0; }
