@@ -1,4 +1,5 @@
-// Topbar: título del módulo activo, selector sucursal, bell, avatar.
+// Topbar: estado de caja, actualizar, tema, avisos y usuario. (El nombre de la pantalla y el
+// selector de sucursal se sacaron de acá: la sucursal se cambia desde el menú de la izquierda.)
 
 import * as Auth from '../core/auth.js';
 import * as Notif from '../core/notifications.js';
@@ -66,28 +67,6 @@ async function fetchFp() {
   try { return (await api('/api/sync-state'))?.fp ?? null; } catch { return null; }
 }
 
-const PAGE_LABELS = {
-  '/dashboard': 'Panel',
-  '/pos': 'POS',
-  '/ventas': 'Ventas',
-  '/returns': 'Devoluciones',
-  '/cash': 'Caja',
-  '/inventory': 'Inventario',
-  '/transferencias': 'Transferencias',
-  '/crm': 'Clientes',
-  '/balance': 'Saldo',
-  '/profits': 'Ganancias',
-  '/contribution': 'Contribución marginal',
-  '/checks': 'Cheques',
-  '/employees': 'Empleados',
-  '/tasks': 'Tareas',
-  '/notificaciones': 'Notificaciones',
-  '/calendar': 'Calendario',
-  '/reports': 'Reportes',
-  '/history': 'Historial',
-  '/settings': 'Configuración',
-  '/asistente': 'Asistente IA',
-};
 
 const ROLE_LABELS = {
   admin: 'ADMIN',
@@ -100,14 +79,10 @@ const ROLE_LABELS = {
 export async function mountTopbar(el) {
   const session = Auth.currentSession();
   const branches = await Auth.listBranches();
-  const activeId = Auth.activeBranchId();
 
   let renderSeq = 0;
   const render = async () => {
     const mySeq = ++renderSeq;
-    const hash = location.hash.slice(1) || '/dashboard';
-    const base = '/' + (hash.split('/')[1] || 'dashboard');
-    const pageLabel = PAGE_LABELS[base] || 'Ingenium';
     // Las dos consultas a la vez (antes iban una atrás de la otra en cada cambio de pantalla).
     const [unreadList, cashOpen] = await Promise.all([
       Notif.listAll({ onlyUnread: true }).catch(() => []),
@@ -116,21 +91,10 @@ export async function mountTopbar(el) {
     if (mySeq !== renderSeq) return; // hubo otro render más nuevo mientras se consultaba
     const unread = unreadList.length;
     const currentBranch = branches.find(b => b.id === Auth.activeBranchId());
-    // El alternador de sucursal es solo para el admin. Los demás operan en su
-    // sucursal fija (la ven junto a su nombre, abajo a la derecha).
-    const isAdmin = session?.role === 'admin';
+    // El alternador de sucursal (solo admin) está en el menú de la izquierda (sidebar.js).
 
     el.innerHTML = `
-      <div class="flex items-center">
-        <span class="text-xl font-black tracking-tight text-[#241a0d]">${pageLabel}</span>
-      </div>
-      <div class="flex items-center gap-5">
-        ${isAdmin ? `
-        <div class="flex gap-2 items-center">
-          ${branches.map(b => `
-            <button data-branch="${b.id}" class="tb-branch px-4 py-1.5 rounded-full text-xs font-bold transition-all ${b.id === activeId ? 'bg-[#d82f1e] text-white shadow' : 'text-[#7d6c5c] hover:bg-[#fff1e6]'}">${b.name}</button>
-          `).join('')}
-        </div>` : ''}
+      <div class="flex items-center gap-5 ml-auto">
         <div class="flex items-center gap-2 px-4 py-1.5 bg-[#fff1e6] rounded-full border border-[#e3ceba]">
           <span class="material-symbols-outlined text-[#d82f1e] text-lg">admin_panel_settings</span>
           <span class="text-xs font-bold text-[#b41005]">${ROLE_LABELS[session?.role] || (session?.role || '').toUpperCase()}</span>
@@ -167,35 +131,6 @@ export async function mountTopbar(el) {
       </div>
     `;
 
-    el.querySelectorAll('.tb-branch').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const bid = btn.dataset.branch;
-        if (bid === Auth.activeBranchId()) return;
-        // Si hay borradores con items en la sucursal actual, pedir confirmación
-        const currentBr = Auth.activeBranchId();
-        const { getAll } = await import('../core/db.js');
-        const drafts = (await getAll('draft_sales')).filter(d =>
-          (!d.branch_id || d.branch_id === currentBr) && Array.isArray(d.items) && d.items.length > 0
-        );
-        if (drafts.length) {
-          const { confirmModal } = await import('./modal.js');
-          const ok = await confirmModal({
-            title: 'Hay una venta en curso',
-            message: `Tenés ${drafts.length} borrador${drafts.length > 1 ? 'es' : ''} con items en la sucursal actual. Si cambiás, no vas a verlos hasta volver. ¿Cambiar igual?`,
-            danger: true, confirmLabel: 'Cambiar sucursal',
-          });
-          if (!ok) return;
-        }
-        try {
-          await Auth.setActiveBranch(bid);
-          emit(EV.BRANCH_CHANGED, bid);
-          render();
-        } catch (err) {
-          const { toast } = await import('../core/notifications.js');
-          toast(err.message || 'No se pudo cambiar la sucursal', 'error');
-        }
-      });
-    });
     el.querySelector('#tb-refresh').addEventListener('click', async () => {
       const btn = el.querySelector('#tb-refresh');
       if (btn.dataset.busy) return;

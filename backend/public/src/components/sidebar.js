@@ -1,7 +1,8 @@
 // Sidebar navegación. Se ancla al hash actual y se resalta solo.
 // admin:true → módulo solo para el admin (oculto al encargado).
 
-import { isAdmin } from '../core/auth.js';
+import { isAdmin, listBranches, activeBranchId, setActiveBranch } from '../core/auth.js';
+import { on, emit, EV } from '../core/events.js';
 import { api } from '../core/api.js';
 import { toast } from '../core/notifications.js';
 
@@ -134,6 +135,46 @@ function syncBear() {
   } catch { /* navegador sin esa función: se mueve igual, solo que arranca de cero */ }
 }
 
+// Sucursales para el selector del administrador (se cargan una vez al montar el menú).
+let branchList = [];
+
+// Cambio de sucursal activa (solo admin). Si hay una venta a medio cargar en la sucursal
+// actual se pide confirmación, porque al cambiar deja de verse hasta volver.
+async function switchBranch(bid) {
+  const current = activeBranchId();
+  if (!bid || bid === current) return;
+  const { getAll } = await import('../core/db.js');
+  const drafts = (await getAll('draft_sales')).filter(d =>
+    (!d.branch_id || d.branch_id === current) && Array.isArray(d.items) && d.items.length > 0
+  );
+  if (drafts.length) {
+    const { confirmModal } = await import('./modal.js');
+    const ok = await confirmModal({
+      title: 'Hay una venta en curso',
+      message: `Tenés ${drafts.length} borrador${drafts.length > 1 ? 'es' : ''} con items en la sucursal actual. Si cambiás, no vas a verlos hasta volver. ¿Cambiar igual?`,
+      danger: true, confirmLabel: 'Cambiar sucursal',
+    });
+    if (!ok) return;
+  }
+  try {
+    await setActiveBranch(bid);
+    emit(EV.BRANCH_CHANGED, bid);
+  } catch (err) {
+    toast(err.message || 'No se pudo cambiar la sucursal', 'error');
+  }
+}
+
+function renderBranchSwitch() {
+  if (!isAdmin() || branchList.length < 2) return '';
+  const active = activeBranchId();
+  return `<div class="sb-branches mx-3 mb-3 p-1 rounded-full bg-[#f5dfca] dark:bg-[#2a2018] flex gap-1" role="group" aria-label="Sucursal activa">
+    ${branchList.map(b => {
+      const sel = b.id === active;
+      return `<button type="button" data-branch="${b.id}" title="${sel ? 'Sucursal activa: ' : 'Cambiar a '}${b.name}" aria-pressed="${sel}" class="sb-branch flex-1 min-w-0 px-2 py-1.5 rounded-full text-xs font-bold truncate transition-all ${sel ? 'bg-[#d82f1e] text-white shadow' : 'text-[#7d6c5c] dark:text-[#c9b6a4] hover:bg-[#fff8f4] dark:hover:bg-[#3a2c20]'}"><span class="sb-label">${b.name}</span><span class="sb-mini">${String(b.name || '').charAt(0)}</span></button>`;
+    }).join('')}
+  </div>`;
+}
+
 export function mountSidebar(el, { onLogout }) {
   const render = () => {
     const path = location.hash.slice(1) || '/dashboard';
@@ -148,6 +189,7 @@ export function mountSidebar(el, { onLogout }) {
         </div>
         <p class="sb-label text-[0.625rem] font-bold text-[#7d6c5c] dark:text-[#c9b6a4] uppercase tracking-[0.18em]">Sistema de Ventas</p>
       </div>
+      ${renderBranchSwitch()}
       <nav class="flex-1 overflow-y-auto">
         ${renderNav(path)}
       </nav>
@@ -175,10 +217,17 @@ export function mountSidebar(el, { onLogout }) {
       setCollapsed(!collapsed());
       render();
     });
+    el.querySelectorAll('.sb-branch').forEach(btn => {
+      btn.addEventListener('click', () => switchBranch(btn.dataset.branch));
+    });
   };
 
   render();
   window.addEventListener('hashchange', render);
+  on(EV.BRANCH_CHANGED, render);
+  if (isAdmin()) {
+    listBranches().then(list => { branchList = list || []; render(); }).catch(() => { /* sin sucursales: no se muestra el selector */ });
+  }
 
   // Poll del conteo de ventas web pendientes → actualiza el badge y avisa (toast) cuando
   // entra una nueva mientras el sistema está abierto. El respaldo del backend (reconcile)
