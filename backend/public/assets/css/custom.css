@@ -317,39 +317,33 @@ html.sb-collapsed #sidebar #btn-new-sale { padding-left: 0; padding-right: 0; }
 #router-outlet:is([data-route="/pos"], [data-route="/ventas"]) .ing-filter { font-size: .975rem; }
 #router-outlet:is([data-route="/pos"], [data-route="/ventas"]) .ing-input { font-size: 1.1rem; }
 
-/* Oso de la marca (menú y pantalla de ingreso). Se mueve TODO el tiempo: tres vaivenes con
-   ritmos distintos (gira, se inclina y flota), cada uno en su propia capa, así nunca queda
-   quieto y solo se anima "transform" (lo resuelve la placa de video, sin trabas). La sombra es
-   una capa aparte: un filtro de sombra sobre la imagen la obligaba a redibujarse en cada cuadro.
-   En el menú, sidebar.js ata las animaciones al reloj de la página para que no salten cuando
-   el menú se redibuja. */
+/* Oso de la marca (menú y pantalla de ingreso). Es un oso modelado en 3D (Blender) y la
+   animación ya viene dentro de la imagen: gira de lado a lado con volumen real, no es una foto
+   plana rotada. Acá solo se suma un flotar suave y la sombra del piso, cada uno en su capa y
+   animando nada más que "transform" (sin trabas). En el menú, sidebar.js reutiliza siempre el
+   mismo nodo para que la animación no vuelva a empezar cuando el menú se redibuja. */
 .ing-bear {
   --bear-size: 46px;
   position: relative; display: inline-flex; flex: none;
   width: var(--bear-size); height: var(--bear-size);
-  perspective: calc(var(--bear-size) * 7);
 }
-.ing-bear > span, .ing-bear span > span { display: block; width: 100%; height: 100%; transform-style: preserve-3d; will-change: transform; }
-.ing-bear__float { animation: ingBearFloat 1.7s cubic-bezier(.45,.05,.55,.95) infinite alternate; }
-.ing-bear__tilt  { animation: ingBearTilt 2.9s cubic-bezier(.45,.05,.55,.95) infinite alternate; }
+.ing-bear__float {
+  display: block; width: 100%; height: 100%; will-change: transform;
+  animation: ingBearFloat 1.92s cubic-bezier(.45,.05,.55,.95) infinite alternate;
+}
 .ing-bear img {
   display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none;
-  will-change: transform; backface-visibility: visible;
-  animation: ingBearTurn 2.3s cubic-bezier(.45,.05,.55,.95) infinite alternate;
+  transition: transform .28s cubic-bezier(.3,.7,.3,1);
 }
+.ing-bear:hover img { transform: scale(1.14); }
 .ing-bear::after {
-  content: ''; position: absolute; left: 12%; right: 12%; bottom: -7%; height: 16%; z-index: -1;
+  content: ''; position: absolute; left: 10%; right: 10%; bottom: -6%; height: 15%; z-index: -1;
   border-radius: 50%; pointer-events: none; will-change: transform, opacity;
   background: radial-gradient(closest-side, rgba(36,26,13,.38), rgba(36,26,13,0));
-  animation: ingBearShadow 1.7s cubic-bezier(.45,.05,.55,.95) infinite alternate;
+  animation: ingBearShadow 1.92s cubic-bezier(.45,.05,.55,.95) infinite alternate;
 }
 html.dark .ing-bear::after { background: radial-gradient(closest-side, rgba(0,0,0,.6), rgba(0,0,0,0)); }
-@keyframes ingBearFloat  { from { transform: translateY(5%); }  to { transform: translateY(-9%); } }
-@keyframes ingBearTilt   { from { transform: rotateZ(-6deg) rotateX(8deg); } to { transform: rotateZ(6deg) rotateX(-8deg); } }
-@keyframes ingBearTurn   { from { transform: rotateY(-38deg); } to { transform: rotateY(38deg); } }
-@keyframes ingBearShadow { from { transform: scale(1); opacity: 1; } to { transform: scale(.72); opacity: .5; } }
-/* Al pasar el mouse da una vuelta completa (capa propia: no corta los otros movimientos). */
-.ing-bear:hover .ing-bear__spin { animation: ingBearSpin .9s cubic-bezier(.3,.7,.3,1) 1; }
-@keyframes ingBearSpin { from { transform: rotateY(0deg) scale(1); } 50% { transform: rotateY(180deg) scale(1.15); } to { transform: rotateY(360deg) scale(1); } }
+@keyframes ingBearFloat  { from { transform: translateY(3%); }  to { transform: translateY(-5%); } }
+@keyframes ingBearShadow { from { transform: scale(1); opacity: 1; } to { transform: scale(.8); opacity: .6; } }
 #sidebar .ing-bear { margin-left: -6px; margin-right: 2px; }
 html.sb-collapsed #sidebar .ing-bear { --bear-size: 40px; margin: 0; }
