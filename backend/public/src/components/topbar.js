@@ -121,9 +121,8 @@ export async function mountTopbar(el) {
     const isAdmin = session?.role === 'admin';
 
     el.innerHTML = `
-      <div class="flex items-center gap-10">
-        <span class="text-xl font-black uppercase tracking-[0.05em] text-[#d82f1e]">Ingenium</span>
-        <span class="text-[#7d6c5c] font-semibold text-sm">/ ${pageLabel}</span>
+      <div class="flex items-center">
+        <span class="text-xl font-black tracking-tight text-[#241a0d]">${pageLabel}</span>
       </div>
       <div class="flex items-center gap-5">
         ${isAdmin ? `
