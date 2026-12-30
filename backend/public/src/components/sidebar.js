@@ -122,14 +122,14 @@ function bearNode() {
     bearEl = document.createElement('span');
     bearEl.className = 'ing-bear';
     bearEl.setAttribute('aria-hidden', 'true');
-    bearEl.innerHTML = '<span class="ing-bear__float"><img src="./assets/img/oso3d-112.webp" alt="" width="46" height="46" draggable="false" /></span>';
+    bearEl.innerHTML = '<span class="ing-bear__float"><span class="ing-bear__tilt"><span class="ing-bear__spin"><img src="./assets/img/oso-128.png" alt="" width="46" height="46" draggable="false" decoding="sync" /></span></span></span>';
   }
   return bearEl;
 }
 function syncBear() {
   try {
     for (const a of bearEl.getAnimations({ subtree: true })) {
-      a.startTime = 0;
+      if (a.animationName !== 'ingBearSpin') a.startTime = 0;
     }
   } catch { /* navegador sin esa función: se mueve igual, solo que arranca de cero */ }
 }
