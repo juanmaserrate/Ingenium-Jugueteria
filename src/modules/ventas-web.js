@@ -25,7 +25,7 @@ export async function mount(el) {
         listEl.innerHTML = `
           <div class="text-center py-12 text-[#7d6c5c]">
             <span class="material-symbols-outlined text-5xl">inbox</span>
-            <p class="mt-2">No hay ventas web pendientes de asignaci\u00f3n</p>
+            <p class="mt-2">No hay ventas de Tiendanube pendientes de asignaci\u00f3n</p>
           </div>`;
         return;
       }
@@ -145,7 +145,7 @@ function renderShell() {
   return `
     <div class="max-w-5xl mx-auto space-y-6">
       <header>
-        <h1 class="text-3xl font-black text-[#241a0d]">Ventas Web</h1>
+        <div class="flex items-center gap-3 flex-wrap"><h1 class="text-3xl font-black text-[#241a0d]">Ventas Tiendanube</h1><span class="inline-flex items-center justify-center rounded-xl border border-[#e3ceba] px-2 py-1 flex-none" style="background:#fff"><img src="assets/img/tiendanube.png" alt="Tiendanube" class="h-12 w-auto object-contain" draggable="false" /></span></div>
         <p class="text-[#7d6c5c] text-sm">\u00d3rdenes pagadas de Tienda Nube esperando que elijas a qu\u00e9 sucursal imputarlas.</p>
       </header>
       <div id="orders-list" class="space-y-4">

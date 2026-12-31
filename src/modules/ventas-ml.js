@@ -178,7 +178,7 @@ function renderShell() {
   return `
     <div class="max-w-5xl mx-auto space-y-6">
       <header>
-        <h1 class="text-3xl font-black text-[#241a0d]">Ventas Mercado Libre</h1>
+        <div class="flex items-center gap-3 flex-wrap"><h1 class="text-3xl font-black text-[#241a0d]">Ventas Mercado Libre</h1><span class="inline-flex items-center justify-center rounded-xl border border-[#e3ceba] px-2 py-1 flex-none" style="background:#fff"><img src="assets/img/mercadolibre.png" alt="Mercado Libre" class="h-8 w-auto object-contain" draggable="false" /></span></div>
         <p class="text-[#7d6c5c] text-sm">Órdenes pagadas de Mercado Libre esperando que elijas a qué sucursal imputarlas. Al confirmar se registra la venta con la comisión real y se descuenta el stock de esa sucursal.</p>
       </header>
       <div id="orders-list" class="space-y-4">

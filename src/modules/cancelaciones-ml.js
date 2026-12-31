@@ -80,7 +80,7 @@ export async function mount(el) {
       : '<span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-800 align-middle">Mercado Libre</span>';
     const edited = r.kind === 'edit';
     const where = edited
-      ? `En Tienda Nube <b>se sacaron estos productos</b> de la orden (la orden sigue en Ventas Web con el resto).${open ? ' Las unidades están <b>apartadas</b> (no se ofrecen online) hasta que marques que volvieron.' : ''}`
+      ? `En Tienda Nube <b>se sacaron estos productos</b> de la orden (la orden sigue en Ventas Tiendanube con el resto).${open ? ' Las unidades están <b>apartadas</b> (no se ofrecen online) hasta que marques que volvieron.' : ''}`
       : r.assigned
       ? `Era la <b>venta #${esc(r.saleNumber)}</b> de <b>${esc(branchName(r.branchId))}</b> (ya quedó anulada).${open ? ` El stock de ${esc(branchName(r.branchId))} <b>sigue descontado</b> hasta que marques que volvió.` : ''}`
       : `Todavía <b>no estaba asignada</b> a una sucursal: el stock de los locales nunca bajó.${open ? ' Las unidades están <b>apartadas</b> (no se ofrecen en Mercado Libre ni en Tienda Nube) hasta que marques que volvieron.' : ''}`;

@@ -5,7 +5,7 @@ import { isAdmin } from '../core/auth.js';
 import { api } from '../core/api.js';
 import { toast } from '../core/notifications.js';
 
-// Conteo de ventas web pendientes de asignación (badge en el ítem "Ventas Web").
+// Conteo de ventas web pendientes de asignación (badge en el ítem "Ventas Tiendanube").
 let webPendingCount = 0;
 // Ídem para las ventas de Mercado Libre (badge en "Ventas Mercado Libre").
 let mlPendingCount = 0;
@@ -40,7 +40,7 @@ const NAV = [
   { path: '/purchases',    label: 'Compras',          icon: 'shopping_cart' },
 
   { section: 'Tienda Nube' },
-  { path: '/ventas-web',          label: 'Ventas Web',        icon: 'shopping_bag' },
+  { path: '/ventas-web',          label: 'Ventas Tiendanube', icon: 'shopping_bag' },
   { path: '/productos-pendientes',label: 'Productos TN',      icon: 'new_releases', admin: true },
   { path: '/integraciones',       label: 'Integraciones',     icon: 'link', admin: true },
   { path: '/conflictos',          label: 'Conflictos de sync',icon: 'sync_problem', admin: true },
@@ -189,7 +189,7 @@ export function mountSidebar(el, { onLogout }) {
       const { count } = await api('/api/tn-orders/pending-count');
       if (typeof count !== 'number') return;
       if (prev !== null && count > prev) {
-        toast(`Nueva venta web — asigná sucursal (${count} pendiente${count > 1 ? 's' : ''})`, 'info');
+        toast(`Nueva venta de Tiendanube — asigná sucursal (${count} pendiente${count > 1 ? 's' : ''})`, 'info');
       }
       prev = count;
       if (count !== webPendingCount) { webPendingCount = count; render(); }
