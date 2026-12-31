@@ -29,6 +29,9 @@ const NAV = [
   { path: '/dashboard',    label: 'Panel',            icon: 'dashboard', admin: true },
   { path: '/pos',          label: 'POS',              icon: 'point_of_sale' },
   { path: '/ventas',       label: 'Ventas',           icon: 'receipt_long' },
+  { path: '/ventas-ml',    label: 'Ventas Mercado Libre', icon: 'local_mall' },
+  { path: '/preguntas-ml', label: 'Preguntas Mercado Libre', icon: 'forum' },
+  { path: '/ventas-web',   label: 'Ventas Tiendanube', icon: 'shopping_bag' },
   { path: '/returns',      label: 'Devoluciones',     icon: 'assignment_return' },
   { path: '/cancelaciones', label: 'Cancelaciones',   icon: 'remove_shopping_cart', admin: true },
   { path: '/cash',         label: 'Caja',             icon: 'account_balance_wallet' },
@@ -38,17 +41,6 @@ const NAV = [
   { path: '/inventory',    label: 'Inventario',       icon: 'inventory_2' },
   { path: '/transferencias', label: 'Transferencias', icon: 'swap_horiz' },
   { path: '/purchases',    label: 'Compras',          icon: 'shopping_cart' },
-
-  { section: 'Tienda Nube' },
-  { path: '/ventas-web',          label: 'Ventas Tiendanube', icon: 'shopping_bag' },
-  { path: '/productos-pendientes',label: 'Productos TN',      icon: 'new_releases', admin: true },
-  { path: '/integraciones',       label: 'Integraciones',     icon: 'link', admin: true },
-  { path: '/conflictos',          label: 'Conflictos de sync',icon: 'sync_problem', admin: true },
-
-  { section: 'Mercado Libre' },
-  { path: '/ventas-ml',           label: 'Ventas Mercado Libre', icon: 'local_mall' },
-  { path: '/preguntas-ml',        label: 'Preguntas Mercado Libre', icon: 'forum' },
-  { path: '/mercadolibre',        label: 'Mercado Libre',     icon: 'storefront', admin: true },
 
   { section: 'Comercial' },
   { path: '/crm',          label: 'Clientes',         icon: 'group' },
@@ -68,6 +60,14 @@ const NAV = [
   { path: '/reports',      label: 'Reportes',         icon: 'summarize', admin: true },
   { path: '/history',      label: 'Historial',        icon: 'history', admin: true },
   { path: '/settings',     label: 'Configuración',    icon: 'settings', admin: true },
+
+  { section: 'Tienda Nube' },
+  { path: '/productos-pendientes',label: 'Productos TN',      icon: 'new_releases', admin: true },
+  { path: '/integraciones',       label: 'Integraciones',     icon: 'link', admin: true },
+  { path: '/conflictos',          label: 'Conflictos de sync',icon: 'sync_problem', admin: true },
+
+  { section: 'Mercado Libre' },
+  { path: '/mercadolibre',        label: 'Mercado Libre',     icon: 'storefront', admin: true },
 ];
 
 // Items visibles según rol, sacando los headers de secciones que quedaron vacías.
