@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { listSenas, createSena, getSenaByNumber, cancelSena, deleteCancelledSena } from '../services/senas.js';
+import { listSenas, createSena, getSenaByNumber, cancelSena, deleteCancelledSena, previewSenaRelease } from '../services/senas.js';
 import { requireRole } from '../auth/jwt.js';
 
 const createSchema = z.object({
@@ -30,6 +30,16 @@ export async function senasRoutes(app: FastifyInstance) {
   app.post('/senas', async (req) => {
     const body = createSchema.parse(req.body);
     return createSena({ ...body, userId: req.user.userId });
+  });
+
+  // Antes de confirmar una venta con seña: qué productos apartados no se llevan (vuelven al stock).
+  app.post('/senas/preview-release', async (req) => {
+    const body = z.object({
+      senaIds: z.array(z.string()).max(20),
+      branchId: z.string(),
+      items: z.array(z.object({ variantId: z.string(), qty: z.number() })).max(500),
+    }).parse(req.body);
+    return previewSenaRelease(body.senaIds, body.branchId, body.items);
   });
 
   // Eliminar el registro de una seña cancelada (solo administrador).

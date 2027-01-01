@@ -3,7 +3,8 @@ import { randomId } from '../utils/crypto.js';
 import { nextCounter } from './counters.js';
 import { logAudit, AUDIT_ACTIONS } from '../utils/audit.js';
 import { ValidationError } from '../utils/errors.js';
-import { senaLeftover } from './senaMath.js';
+import { senaLeftover, splitSenaItems } from './senaMath.js';
+import { enqueueSync } from '../sync/queue.js';
 import { notifyBranch, branchName } from './notify.js';
 
 // Mismo criterio que ventas/caja: sólo el efectivo mueve la caja.
@@ -53,6 +54,8 @@ export async function createSena(input: SenaInput) {
   if (!(input.amount > 0)) throw new ValidationError('El monto de la seña debe ser mayor a 0');
   const affectsCash = input.affectsCash ?? isCashMethod(input.methodId);
 
+  // Productos que quedaron apartados: su stock publicado en Tienda Nube y Mercado Libre baja.
+  let reservedVariants: string[] = [];
   const senaId = await prisma.$transaction(async (tx) => {
     const sid = randomId();
     const number = await nextCounter(`sena_${input.branchId}_${new Date().getFullYear()}`, tx);
@@ -71,7 +74,7 @@ export async function createSena(input: SenaInput) {
         userId: input.userId ?? null,
       },
     });
-    if (input.items?.length) await reserveSenaItems(sid, number, input.branchId, input.items, input.userId ?? null, tx);
+    if (input.items?.length) reservedVariants = await reserveSenaItems(sid, number, input.branchId, input.items, input.userId ?? null, tx);
     // Si se dejó en efectivo, la plata ENTRA a la caja al crear la seña.
     if (affectsCash) {
       await tx.cashMovement.create({
@@ -98,6 +101,7 @@ export async function createSena(input: SenaInput) {
     entityId: senaId,
     description: `Seña por ${input.amount}`,
   });
+  await pushStockOf(reservedVariants);
   return prisma.sena.findUnique({ where: { id: senaId } });
 }
 
@@ -218,6 +222,7 @@ export async function cancelSena(senaId: string, userId?: string, refund?: (Sena
   if (sena.status !== 'active') throw new ValidationError('Solo se pueden cancelar señas activas');
   const refundAffectsCash = refund?.affectsCash ?? sena.affectsCash;
   const refundBranchId = refund?.branchId ?? sena.branchId;
+  let releasedVariants: string[] = [];
   await prisma.$transaction(async (tx) => {
     const upd = await tx.sena.updateMany({
       where: { id: senaId, status: 'active' },
@@ -231,7 +236,7 @@ export async function cancelSena(senaId: string, userId?: string, refund?: (Sena
     });
     if (upd.count !== 1) throw new ValidationError('La seña ya fue usada o cancelada');
     // Los productos apartados se liberan (y la transferencia pendiente, si había, se cancela).
-    await releaseSenaItems(senaId, tx, { reason: `Seña #${sena.number} cancelada` });
+    releasedVariants = await releaseSenaItems(senaId, tx, { reason: `Seña #${sena.number} cancelada` });
     if (refundAffectsCash) {
       await tx.cashMovement.create({
         data: {
@@ -249,6 +254,8 @@ export async function cancelSena(senaId: string, userId?: string, refund?: (Sena
     }
   });
   await logAudit({ userId, action: AUDIT_ACTIONS.UPDATE, entity: 'sena', entityId: senaId, description: `Seña cancelada y devuelta (${refund?.methodName ?? sena.methodName ?? 's/medio'})` });
+  // Lo que estaba apartado vuelve a estar disponible: se publica otra vez online.
+  await pushStockOf(releasedVariants);
   return prisma.sena.findUnique({ where: { id: senaId } });
 }
 
@@ -257,6 +264,14 @@ export async function cancelSena(senaId: string, userId?: string, refund?: (Sena
 // puede vender en el local ni se publica online. Si sale de otra sucursal, se crea una
 // transferencia pendiente hacia la sucursal de la seña; al confirmarla, lo apartado pasa
 // al destino. Al usar la seña en una venta, se libera; al cancelarla, también.
+
+// Avisa a Tienda Nube y Mercado Libre el stock nuevo de estos productos (apartar o liberar
+// cambia lo que se puede publicar). Va DESPUÉS de la transacción; si falla no rompe la seña.
+async function pushStockOf(variantIds: string[]) {
+  for (const variantId of new Set(variantIds)) {
+    try { await enqueueSync('push_stock', { variantId }); } catch { /* el próximo movimiento lo corrige */ }
+  }
+}
 
 async function addSenado(tx: any, variantId: string, branchId: string, delta: number) {
   const id = `${variantId}|${branchId}`;
@@ -277,7 +292,7 @@ async function reserveSenaItems(
   senaId: string, senaNumber: number, destBranchId: string,
   items: Array<{ variantId: string; qty: number; fromBranchId?: string | null }>,
   userId: string | null, tx: any,
-) {
+): Promise<string[]> {
   const clean = items
     .map((i) => ({ variantId: i.variantId, qty: Math.trunc(Number(i.qty)), from: i.fromBranchId || destBranchId }))
     .filter((i) => i.variantId && i.qty > 0);
@@ -323,10 +338,11 @@ async function reserveSenaItems(
       title: `Seña #${senaNumber}: transferencia para aprobar`,
       body: `${await branchName(destBranchId)} señó ${list.reduce((n, x) => n + x.qty, 0)} unidad(es) que están en tu sucursal. Aprobá el envío en Transferencias.` });
   }
+  return clean.map((i) => i.variantId);
 }
 
 // Libera lo apartado de una seña (cancelación). Las transferencias pendientes se cancelan.
-async function releaseSenaItems(senaId: string, tx: any, opts: { reason?: string } = {}) {
+async function releaseSenaItems(senaId: string, tx: any, opts: { reason?: string } = {}): Promise<string[]> {
   const items = await tx.senaItem.findMany({ where: { senaId, status: { in: ['reserved', 'in_transfer'] } } });
   const transfers = new Set<string>();
   for (const it of items) {
@@ -337,29 +353,69 @@ async function releaseSenaItems(senaId: string, tx: any, opts: { reason?: string
   for (const tid of transfers) {
     await tx.transfer.updateMany({ where: { id: tid, status: 'pending' }, data: { status: 'cancelled', reason: opts.reason ?? 'Seña cancelada', confirmedAt: new Date() } });
   }
-  return items.length;
+  return items.map((it: any) => it.variantId as string);
 }
 
-// Al usar señas en una venta (antes de validar el stock): lo apartado en la sucursal de la
-// venta que ESTÁ en la venta se vende ahora ('sold'); lo que el cliente cambió por otra cosa,
-// lo que quedó en otra sucursal o en camino se libera ('released'). La seña se descuenta del
-// total igual: el cliente puede agregar o cambiar productos.
-export async function releaseSenaItemsForSale(senaIds: string[], saleBranchId: string, tx: any, saleItems: Array<{ variantId: string; qty: number }> = []) {
-  const inSale = new Map<string, number>();
-  for (const it of saleItems) inSale.set(it.variantId, (inSale.get(it.variantId) ?? 0) + (Number(it.qty) || 0));
-  for (const senaId of senaIds) {
-    const items = await tx.senaItem.findMany({ where: { senaId, status: { in: ['reserved', 'in_transfer'] } } });
-    for (const it of items) {
-      await addSenado(tx, it.variantId, it.branchId, -it.qty);
-      const left = inSale.get(it.variantId) ?? 0;
-      const sold = it.status === 'reserved' && it.branchId === saleBranchId && left >= it.qty;
-      if (sold) inSale.set(it.variantId, left - it.qty);
-      if (it.status === 'in_transfer' && it.transferId) {
-        await tx.transfer.updateMany({ where: { id: it.transferId, status: 'pending' }, data: { status: 'cancelled', reason: 'La seña se usó antes de recibir la transferencia', confirmedAt: new Date() } });
-      }
-      await tx.senaItem.update({ where: { id: it.id }, data: { status: sold ? 'sold' : 'released' } });
+// Productos apartados de estas señas, en el orden en que se eligieron las señas.
+async function activeSenaItems(senaIds: string[], client: any) {
+  const items = await client.senaItem.findMany({
+    where: { senaId: { in: senaIds }, status: { in: ['reserved', 'in_transfer'] } },
+    orderBy: { createdAt: 'asc' },
+  });
+  const pos = new Map(senaIds.map((id, i) => [id, i]));
+  return items.sort((a: any, b: any) => (pos.get(a.senaId) ?? 0) - (pos.get(b.senaId) ?? 0));
+}
+
+export type SenaReturned = { senaId: string; variantId: string; name: string | null; qty: number; branchId: string };
+
+// Al usar señas en una venta (antes de validar el stock): de lo apartado, lo que ESTÁ en la
+// venta y en su sucursal se vende ahora ('sold'); lo que el cliente no lleva (cambió de
+// producto, lleva menos unidades, quedó en otra sucursal o en camino) vuelve al stock
+// ('released'). La seña se descuenta del total igual: el cliente puede agregar o cambiar
+// productos. Devuelve lo que volvió al stock (para publicarlo otra vez online).
+export async function releaseSenaItemsForSale(senaIds: string[], saleBranchId: string, tx: any, saleItems: Array<{ variantId: string; qty: number }> = []): Promise<SenaReturned[]> {
+  const items = await activeSenaItems(senaIds, tx);
+  const returned: SenaReturned[] = [];
+  for (const s of splitSenaItems(items, saleItems, saleBranchId)) {
+    await addSenado(tx, s.variantId, s.branchId, -s.qty);
+    if (s.status === 'in_transfer' && s.transferId) {
+      await tx.transfer.updateMany({ where: { id: s.transferId, status: 'pending' }, data: { status: 'cancelled', reason: 'La seña se usó antes de recibir la transferencia', confirmedAt: new Date() } });
     }
+    if (s.returnQty === 0) {
+      await tx.senaItem.update({ where: { id: s.itemId }, data: { status: 'sold' } });
+    } else if (s.soldQty === 0) {
+      await tx.senaItem.update({ where: { id: s.itemId }, data: { status: 'released' } });
+    } else {
+      // Lleva solo una parte: el renglón queda por lo vendido y lo que sobra va en uno aparte.
+      const orig = items.find((x: any) => x.id === s.itemId);
+      await tx.senaItem.update({ where: { id: s.itemId }, data: { status: 'sold', qty: s.soldQty } });
+      await tx.senaItem.create({
+        data: {
+          id: randomId(), senaId: orig.senaId, variantId: s.variantId, name: s.name, qty: s.returnQty,
+          branchId: s.branchId, destBranchId: orig.destBranchId, status: 'released',
+        },
+      });
+    }
+    if (s.returnQty > 0) returned.push({ senaId: s.senaId!, variantId: s.variantId, name: s.name, qty: s.returnQty, branchId: s.branchId });
   }
+  return returned;
+}
+
+// Solo lectura: qué pasaría con lo apartado de estas señas si se confirmara esta venta. El
+// POS lo usa para avisar, antes de cobrar, qué productos señados no se llevan y vuelven al stock.
+export async function previewSenaRelease(senaIds: string[], saleBranchId: string, saleItems: Array<{ variantId: string; qty: number }>) {
+  if (!senaIds.length) return { items: [] };
+  const senas = await prisma.sena.findMany({ where: { id: { in: senaIds }, status: 'active' }, select: { id: true, number: true } });
+  const numById = new Map(senas.map((s) => [s.id, s.number]));
+  const items = await activeSenaItems(senas.map((s) => s.id).sort((a, b) => senaIds.indexOf(a) - senaIds.indexOf(b)), prisma);
+  return {
+    items: splitSenaItems(items, saleItems, saleBranchId).map((s) => ({
+      senaId: s.senaId, senaNumber: s.senaId ? numById.get(s.senaId) ?? null : null,
+      variantId: s.variantId, name: s.name, branchId: s.branchId,
+      inTransfer: s.status === 'in_transfer',
+      qty: s.qty, soldQty: s.soldQty, returnQty: s.returnQty,
+    })),
+  };
 }
 
 // Transferencia confirmada de un producto señado: lo apartado pasa del origen al destino.

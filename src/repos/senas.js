@@ -16,5 +16,9 @@ export function cancel(id, refund = null) {
   return api(`/api/senas/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { refund } });
 }
 
+// Antes de confirmar una venta con seña: qué pasa con los productos apartados. Devuelve
+// { items: [{ senaNumber, variantId, name, branchId, inTransfer, qty, soldQty, returnQty }] }.
+export function previewRelease(body) { return api('/api/senas/preview-release', { method: 'POST', body }); }
+
 // Elimina el registro de una seña CANCELADA (solo administrador).
 export function remove(id) { return api(`/api/senas/${encodeURIComponent(id)}`, { method: 'DELETE' }); }

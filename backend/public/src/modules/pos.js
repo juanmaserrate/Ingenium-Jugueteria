@@ -172,6 +172,68 @@ function applyLocalStockDecrement(soldItems, br) {
   }
 }
 
+// Las señas usadas en la venta dejan de tener productos apartados: se baja en pantalla lo
+// "señado" de cada uno (lo vendido ya se descontó aparte; lo no llevado queda disponible).
+function applyLocalSenaRelease(moves) {
+  for (const m of moves || []) {
+    const qty = Number(m.qty) || 0;
+    const pid = productIdOfVariant(m.variantId);
+    if (!pid || !qty) continue;
+    const st = state.stocks.find(s => s.product_id === pid && s.branch_id === m.branchId);
+    if (st) st.senado_qty = Math.max(0, (Number(st.senado_qty) || 0) - qty);
+    const prod = state.products.find(p => p.id === pid);
+    const ps = prod?._stocks?.find(s => s.branch_id === m.branchId);
+    if (ps && ps.senado_qty != null) ps.senado_qty = Math.max(0, (Number(ps.senado_qty) || 0) - qty);
+    const vs = (prod?.variants || []).find(v => v.id === m.variantId)?.stocks?.[m.branchId];
+    if (vs && vs.senado != null) vs.senado = Math.max(0, (Number(vs.senado) || 0) - qty);
+  }
+}
+
+// Aviso antes de confirmar: productos señados que no están en la venta y vuelven al stock.
+// Devuelve true si se confirma; false = volver a la venta (para agregar lo que faltaba).
+async function confirmSenaReturnModal(back) {
+  const br = activeBranchId();
+  const branches = await posBranches();
+  const bName = (id) => (branches.find(b => b.id === id)?.name) || id || '';
+  const bySena = new Map();
+  for (const m of back) {
+    const k = m.senaNumber ?? '';
+    if (!bySena.has(k)) bySena.set(k, []);
+    bySena.get(k).push(m);
+  }
+  const line = (m) => {
+    const notes = [];
+    if (m.inTransfer) notes.push(`en camino desde ${escapeHtml(bName(m.branchId))}: se cancela la transferencia`);
+    else if (m.branchId !== br) notes.push(`está en ${escapeHtml(bName(m.branchId))}`);
+    if (Number(m.soldQty) > 0) notes.push(`señó ${m.qty}, lleva ${m.soldQty}`);
+    return `<li class="flex items-baseline gap-2 py-1.5 border-b border-[#fff1e6] last:border-0">
+      <span class="font-black text-[#241a0d] whitespace-nowrap">${m.returnQty} ×</span>
+      <span class="flex-1"><span class="font-bold text-[#241a0d]">${escapeHtml(m.name || 'Producto')}</span>${notes.length ? `<span class="block text-xs text-[#7d6c5c]">${notes.join(' · ')}</span>` : ''}</span>
+    </li>`;
+  };
+  const total = back.reduce((n, m) => n + (Number(m.returnQty) || 0), 0);
+  return !!(await openModal({
+    title: total > 1 ? 'Productos señados que no se llevan' : 'Producto señado que no se lleva',
+    size: 'md',
+    closeOnBackdrop: false,
+    bodyHTML: `
+      <p class="text-[#241a0d] text-base mb-3">${total > 1 ? 'Estos productos estaban apartados' : 'Este producto estaba apartado'} por la seña y no ${total > 1 ? 'están' : 'está'} en esta venta. Al confirmar ${total > 1 ? 'vuelven' : 'vuelve'} al stock y se ${total > 1 ? 'publican' : 'publica'} otra vez en Mercado Libre y Tienda Nube.</p>
+      ${[...bySena.entries()].map(([num, list]) => `
+        <div class="ing-card p-3 mb-2">
+          <div class="text-xs font-black uppercase tracking-wide text-indigo-700 mb-1">Seña #${escapeHtml(num)}</div>
+          <ul>${list.map(line).join('')}</ul>
+        </div>`).join('')}
+      <p class="text-xs text-[#7d6c5c] mt-2">Si el cliente sí se lo lleva, volvé a la venta y agregalo.</p>`,
+    footerHTML: `
+      <button class="ing-btn-secondary" data-act="cancel">Volver a la venta</button>
+      <button class="ing-btn-primary" data-act="ok">Devolver al stock y confirmar</button>`,
+    onOpen: (el, close) => {
+      el.querySelector('[data-act="cancel"]').addEventListener('click', () => close(false));
+      el.querySelector('[data-act="ok"]').addEventListener('click', () => close(true));
+    },
+  }));
+}
+
 function newTab() {
   const existing = state.tabs.map(t => {
     const m = String(t.label).match(/^Venta\s+(\d+)$/);
@@ -1133,6 +1195,26 @@ async function _confirmSaleInner(root) {
     return;
   }
 
+  // Seña con productos apartados: lo que el cliente NO lleva en esta venta (cambió de
+  // producto o lleva menos unidades) vuelve al stock. Se avisa y se pide confirmar antes de cobrar.
+  let senaMoves = [];
+  const usedSenas = senaPays(sale).map(p => p.sena_id).filter(Boolean);
+  if (usedSenas.length) {
+    try {
+      const pv = await Senas.previewRelease({
+        senaIds: usedSenas, branchId: br,
+        items: sale.items.map(it => ({ variantId: it.variant_id, qty: Number(it.qty) || 0 })),
+      });
+      senaMoves = (pv && pv.items) || [];
+    } catch (e) {
+      // Sin esta consulta no se puede avisar qué vuelve al stock: no se confirma a ciegas.
+      toast('No se pudo revisar los productos de la seña' + (e && e.message ? ': ' + e.message : '') + '. Probá de nuevo.', 'error');
+      return;
+    }
+    const back = senaMoves.filter(m => Number(m.returnQty) > 0);
+    if (back.length && !(await confirmSenaReturnModal(back))) return;
+  }
+
   // Pre-check de stock en sucursal activa (best-effort — la validación atómica la
   // hace el backend en POST /api/sales; acá sólo confirmamos con el usuario).
   let allowNegative = false;
@@ -1262,11 +1344,13 @@ async function _confirmSaleInner(root) {
     // Antes acá se hacía refreshData() (recargaba TODO el catálogo, ~11k productos, en
     // cada venta). Ahora solo descontamos localmente el stock de lo vendido.
     applyLocalStockDecrement(soldItems, br);
+    applyLocalSenaRelease(senaMoves); // lo señado deja de estar apartado (vendido o devuelto)
+    const senaBack = senaMoves.reduce((n, m) => n + (Number(m.returnQty) || 0), 0);
     state.senas = {}; state.senasAt = {}; // invalidar cache de señas (alguna pudo quedar usada)
     renderTabs(root); renderCart(root);
     showSaleReceipt(rec);
     // U-8: toast con deshacer durante 5s (reversión: stock + caja + audit).
-    toast(`Venta #${rec.number} confirmada · ${money(rec.total)}`, 'success', {
+    toast(`Venta #${rec.number} confirmada · ${money(rec.total)}${senaBack ? ` · ${senaBack} producto${senaBack > 1 ? 's' : ''} señado${senaBack > 1 ? 's' : ''} ${senaBack > 1 ? 'volvieron' : 'volvió'} al stock` : ''}`, 'success', {
       action: {
         label: 'Deshacer',
         timeoutMs: 5000,

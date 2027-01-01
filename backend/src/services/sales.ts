@@ -208,12 +208,14 @@ export async function confirmSale(input: SaleInput, opts: { userId?: string; all
 
   // Atomic: validate stock, decrement, create sale, create cash movement
   let sale: string;
+  // Productos señados que no se llevaron en esta venta: vuelven al stock y se republican online.
+  let senaReturnedVariants: string[] = [];
   try {
   sale = await prisma.$transaction(async (tx) => {
     // Señas con productos que se usan en esta venta: sus unidades dejan de estar apartadas
     // (las de esta sucursal se venden ahora; el resto se libera) ANTES de validar el stock.
     const senaIds = input.payments.map((p) => p.senaId).filter(Boolean) as string[];
-    if (senaIds.length) await releaseSenaItemsForSale(senaIds, input.branchId, tx, input.items.map((i) => ({ variantId: i.variantId, qty: i.qty })));
+    if (senaIds.length) senaReturnedVariants = (await releaseSenaItemsForSale(senaIds, input.branchId, tx, input.items.map((i) => ({ variantId: i.variantId, qty: i.qty })))).map((r) => r.variantId);
     // Validate stock per item
     for (const it of input.items) {
       const stock = await tx.stock.findUnique({
@@ -363,7 +365,7 @@ export async function confirmSale(input: SaleInput, opts: { userId?: string; all
   });
 
   // Enqueue stock sync per variant
-  const uniqueVariants = [...new Set(input.items.map((i) => i.variantId))];
+  const uniqueVariants = [...new Set([...input.items.map((i) => i.variantId), ...senaReturnedVariants])];
   for (const vid of uniqueVariants) {
     await enqueueSync('push_stock', { variantId: vid });
   }

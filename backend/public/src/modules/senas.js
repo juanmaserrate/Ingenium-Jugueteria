@@ -127,7 +127,7 @@ export async function mount(el) {
         <td class="text-right font-black text-[#d82f1e] whitespace-nowrap">${money(s.amount)}</td>
         <td class="text-sm">${esc(s.methodName || '—')}</td>
         <td class="text-sm">${(s.items && s.items.length) ? s.items.map((it) => {
-          const lab = { reserved: ['Apartado', 'bg-indigo-100 text-indigo-700'], in_transfer: ['En transferencia', 'bg-amber-100 text-amber-800'], sold: ['Vendido', 'bg-green-100 text-green-700'], released: ['Liberado', 'bg-gray-100 text-gray-600'] }[it.status] || [it.status, 'bg-gray-100 text-gray-600'];
+          const lab = { reserved: ['Apartado', 'bg-indigo-100 text-indigo-700'], in_transfer: ['En transferencia', 'bg-amber-100 text-amber-800'], sold: ['Vendido', 'bg-green-100 text-green-700'], released: ['Volvió al stock', 'bg-gray-100 text-gray-600'] }[it.status] || [it.status, 'bg-gray-100 text-gray-600'];
           return `<div class="leading-tight mb-0.5">${esc(it.qty)} × ${esc(it.name || '')} <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold ${lab[1]}">${lab[0]}${it.status === 'reserved' || it.status === 'in_transfer' ? ' · ' + esc(branchName(it.branchId)) : ''}</span></div>`;
         }).join('') : esc(s.note || '')}</td>
         <td class="text-sm">${esc(branchName(s.branchId))}</td>
