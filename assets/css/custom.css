@@ -347,3 +347,30 @@ html.dark .ing-bear::after { background: radial-gradient(closest-side, rgba(0,0,
 @keyframes ingBearShadow { from { transform: scale(1); opacity: 1; } to { transform: scale(.8); opacity: .6; } }
 #sidebar .ing-bear { margin-left: -6px; margin-right: 2px; }
 html.sb-collapsed #sidebar .ing-bear { --bear-size: 40px; margin: 0; }
+
+/* Pantalla de ingreso: trama de juguetes en silueta, del mismo tono que la página. El degradé
+   la aclara en el centro para que el logo se lea limpio y la trama respire hacia los bordes. */
+.login-fondo {
+  background-color: #fff8f4;
+  background-image:
+    radial-gradient(ellipse 46rem 38rem at 50% 22%, #fff8f4 12%, rgba(255,248,244,.55) 45%, rgba(255,248,244,0) 75%),
+    url('../img/trama-juguetes.svg');
+  background-size: auto, 460px 320px;
+  background-position: center top, center top;
+  background-repeat: no-repeat, repeat;
+  background-attachment: fixed;
+}
+html.dark body.login-fondo {
+  background-color: #12100e !important;
+  background-image:
+    radial-gradient(ellipse 46rem 38rem at 50% 22%, #12100e 12%, rgba(18,16,14,.55) 45%, rgba(18,16,14,0) 75%),
+    url('../img/trama-juguetes-oscura.svg') !important;
+}
+html.dark .login-card { box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+.login-card { box-shadow: 0 24px 60px rgba(168,72,30,.12); }
+@media (min-width: 640px) { .login-card { padding: 2.75rem; } }
+.login-card { scroll-margin-bottom: 1.25rem; }
+#pin-input { border-radius: 1.5rem; border: 2px solid #e3ceba; }
+#pin-input:focus { border-color: #d82f1e; box-shadow: 0 0 0 4px rgba(216,47,30,.12); outline: none; }
+html.dark #pin-input { border-color: #3a2f24; }
+html.dark #pin-input:focus { border-color: #ff7a6c; }
