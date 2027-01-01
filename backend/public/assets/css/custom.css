@@ -231,7 +231,6 @@ html.dark .ing-table tbody tr:hover { background: rgba(216,47,30,.08); }
 
 /* Sidebar / Topbar / Modales */
 html.dark #sidebar { background: #1a1714 !important; box-shadow: 40px 0 40px rgba(0,0,0,.3); }
-html.dark #topbar { background: #12100e !important; }   /* igual al fondo de la página */
 html.dark .modal-content { background: #1e1a16; color: #f3ece3; }
 html.dark .modal-backdrop { background: rgba(0,0,0,.65); }
 html.dark .toast { background: #1e1a16; color: #f3ece3; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
@@ -377,7 +376,7 @@ html.dark #pin-input:focus { border-color: #ff7a6c; }
 
 /* Todo el sistema: la misma trama de juguetes del ingreso, más suave para que los títulos y los
    números se lean bien. Va en una capa fija detrás de todo (no se redibuja al desplazar).
-   La barra de arriba queda lisa, para no mezclar juguetes con los iconos, y se funde con la trama. */
+   La barra de arriba no tiene franja propia: la trama llega hasta el borde y sus botones van en pastillas. */
 .app-fondo {
   --fondo: 255,248,244;
   --trama: linear-gradient(rgba(var(--fondo),.5), rgba(var(--fondo),.5)), url('../img/trama-juguetes.svg');
@@ -390,12 +389,8 @@ html.dark .app-fondo {
   content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background-image: var(--trama); background-position: left top; background-size: auto, 460px 320px;
 }
-.app-fondo #topbar::after {
-  content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 22px; pointer-events: none;
-  background: linear-gradient(rgba(var(--fondo),1), rgba(var(--fondo),0));
-}
 /* Botones con borde y sin relleno, sueltos sobre la trama: con fondo para que se lean. */
 .app-fondo #router-outlet .ing-btn-secondary:not(:hover) { background-color: #fff; }
 html.dark .app-fondo #router-outlet .ing-btn-secondary:not(:hover) { background-color: #1e1a16; }
 html.dark #router-outlet .ing-btn-secondary.\!text-indigo-700 { color: #a5b4fc !important; }
-@media print { .app-fondo::before, .app-fondo #topbar::after { display: none; } }
+@media print { .app-fondo::before { display: none; } }

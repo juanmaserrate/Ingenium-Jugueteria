@@ -102,7 +102,7 @@ export async function mountTopbar(el) {
           <span class="material-symbols-outlined text-base">${cashOpen ? 'lock_open' : 'lock'}</span>
           ${cashOpen ? 'Caja abierta' : 'Caja cerrada'}
         </a>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 bg-white rounded-full pl-2 pr-1 py-1 shadow-sm">
           <button id="tb-refresh" title="${_hasUpdates ? 'Hay datos nuevos en el servidor — tocá para actualizar' : 'Actualizar: traer los últimos cambios del servidor'}" class="relative p-2.5 ${_hasUpdates ? 'text-[#d82f1e]' : 'text-[#7d6c5c]'} hover:bg-[#fff1e6] rounded-full transition-all">
             <span class="material-symbols-outlined">refresh</span>
             ${_hasUpdates ? `<span class="absolute top-1 right-1 bg-[#d82f1e] w-2.5 h-2.5 rounded-full ring-2 ring-white"></span>` : ''}
