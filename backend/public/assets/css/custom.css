@@ -374,3 +374,28 @@ html.dark .login-card { box-shadow: 0 24px 60px rgba(0,0,0,.45); }
 #pin-input:focus { border-color: #d82f1e; box-shadow: 0 0 0 4px rgba(216,47,30,.12); outline: none; }
 html.dark #pin-input { border-color: #3a2f24; }
 html.dark #pin-input:focus { border-color: #ff7a6c; }
+
+/* Todo el sistema: la misma trama de juguetes del ingreso, más suave para que los títulos y los
+   números se lean bien. Va en una capa fija detrás de todo (no se redibuja al desplazar).
+   La barra de arriba queda lisa, para no mezclar juguetes con los iconos, y se funde con la trama. */
+.app-fondo {
+  --fondo: 255,248,244;
+  --trama: linear-gradient(rgba(var(--fondo),.5), rgba(var(--fondo),.5)), url('../img/trama-juguetes.svg');
+}
+html.dark .app-fondo {
+  --fondo: 18,16,14;
+  --trama: linear-gradient(rgba(var(--fondo),.35), rgba(var(--fondo),.35)), url('../img/trama-juguetes-oscura.svg');
+}
+.app-fondo::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background-image: var(--trama); background-position: left top; background-size: auto, 460px 320px;
+}
+.app-fondo #topbar::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 22px; pointer-events: none;
+  background: linear-gradient(rgba(var(--fondo),1), rgba(var(--fondo),0));
+}
+/* Botones con borde y sin relleno, sueltos sobre la trama: con fondo para que se lean. */
+.app-fondo #router-outlet .ing-btn-secondary:not(:hover) { background-color: #fff; }
+html.dark .app-fondo #router-outlet .ing-btn-secondary:not(:hover) { background-color: #1e1a16; }
+html.dark #router-outlet .ing-btn-secondary.\!text-indigo-700 { color: #a5b4fc !important; }
+@media print { .app-fondo::before, .app-fondo #topbar::after { display: none; } }
