@@ -700,7 +700,8 @@ function patchCacheStock(productId, branchId, st, variantId) {
   // Actualizar la variante específica en cache (si la conocemos).
   if (variantId && Array.isArray(p.variants)) {
     const v = p.variants.find((x) => x.id === variantId);
-    if (v) { v.stocks = v.stocks || {}; v.stocks[branchId] = { qty: st?.qty || 0, reserved }; }
+    // Lo señado se conserva: editar el stock no cambia lo apartado por señas.
+    if (v) { v.stocks = v.stocks || {}; v.stocks[branchId] = { qty: st?.qty || 0, reserved, senado: st?.senadoQty ?? v.stocks[branchId]?.senado ?? 0 }; }
   }
   p._stocks = p._stocks || [];
   if (Array.isArray(p.variants) && p.variants.length) {
@@ -708,15 +709,15 @@ function patchCacheStock(productId, branchId, st, variantId) {
     const byBranch = {};
     for (const v of p.variants) {
       for (const [bid, s] of Object.entries(v.stocks || {})) {
-        const e = byBranch[bid] || { qty: 0, reserved_qty: 0 };
-        e.qty += s.qty || 0; e.reserved_qty += s.reserved || 0;
+        const e = byBranch[bid] || { qty: 0, reserved_qty: 0, senado_qty: 0 };
+        e.qty += s.qty || 0; e.reserved_qty += s.reserved || 0; e.senado_qty += s.senado || 0;
         byBranch[bid] = e;
       }
     }
-    p._stocks = Object.entries(byBranch).map(([branch_id, e]) => ({ product_id: productId, branch_id, qty: e.qty, reserved_qty: e.reserved_qty }));
+    p._stocks = Object.entries(byBranch).map(([branch_id, e]) => ({ product_id: productId, branch_id, qty: e.qty, reserved_qty: e.reserved_qty, senado_qty: e.senado_qty }));
   } else {
     const e = p._stocks.find((s) => s.branch_id === branchId);
-    if (e) { e.qty = st?.qty || 0; e.reserved_qty = reserved; }
-    else p._stocks.push({ product_id: productId, branch_id: branchId, qty: st?.qty || 0, reserved_qty: reserved });
+    if (e) { e.qty = st?.qty || 0; e.reserved_qty = reserved; if (st?.senadoQty != null) e.senado_qty = st.senadoQty; }
+    else p._stocks.push({ product_id: productId, branch_id: branchId, qty: st?.qty || 0, reserved_qty: reserved, senado_qty: st?.senadoQty || 0 });
   }
 }

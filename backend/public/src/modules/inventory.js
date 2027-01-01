@@ -181,6 +181,8 @@ function variantDetailRow(p, nCols) {
     const qL = v.stocks?.br_lomas?.qty ?? 0;
     const qB = v.stocks?.br_banfield?.qty ?? 0;
     const resv = (v.stocks?.br_lomas?.reserved ?? 0) + (v.stocks?.br_banfield?.reserved ?? 0);
+    const snL = v.stocks?.br_lomas?.senado ?? 0, snB = v.stocks?.br_banfield?.senado ?? 0;
+    const senTxt = [snL > 0 && `${snL} Lomas`, snB > 0 && `${snB} Banfield`].filter(Boolean).join(' · ');
     const stkInput = (branch, val) => isAdmin()
       ? `<input type="number" min="0" step="1" value="${val}" data-vstock="${v.id}" data-vbranch="${branch}" data-pid="${p.id}" class="w-16 text-center border border-[#e3ceba] rounded-md py-0.5 focus:border-[#d82f1e] focus:ring-1 focus:ring-[#d82f1e]" />`
       : `<span class="font-bold">${val}</span>`;
@@ -191,7 +193,8 @@ function variantDetailRow(p, nCols) {
       <td class="py-1 pr-2 text-center">${stkInput('br_lomas', qL)}</td>
       <td class="py-1 pr-2 text-center">${stkInput('br_banfield', qB)}</td>
       <td class="py-1 pr-4 text-center font-black">${qL + qB}</td>
-      <td class="py-1 text-center text-xs text-[#7d6c5c]">${resv > 0 ? resv : ''}</td>
+      <td class="py-1 pr-4 text-center text-xs text-[#7d6c5c]">${resv > 0 ? resv : ''}</td>
+      <td class="py-1 text-center">${senTxt ? `<span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-black whitespace-nowrap" title="Unidades apartadas por señas">${senTxt}</span>` : ''}</td>
     </tr>`;
   }).join('');
   return `<tr data-vdetail="${p.id}" class="${state.expandedVariants.has(p.id) ? '' : 'hidden'}">
@@ -200,7 +203,7 @@ function variantDetailRow(p, nCols) {
       <table class="w-auto text-sm">
         <thead><tr class="text-[10px] uppercase text-[#7d6c5c] border-b border-[#fff1e6]">
           <th class="text-left pr-4 pb-1">Valor</th><th class="text-left pr-4 pb-1">Código</th><th class="text-right pr-4 pb-1">Precio</th>
-          <th class="pr-2 pb-1">Stock Lomas</th><th class="pr-2 pb-1">Stock Banfield</th><th class="pr-4 pb-1">Total</th><th class="pb-1">Reserv.</th>
+          <th class="pr-2 pb-1">Stock Lomas</th><th class="pr-2 pb-1">Stock Banfield</th><th class="pr-4 pb-1">Total</th><th class="pr-4 pb-1">Reserv.</th><th class="pb-1">Señado</th>
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>
@@ -248,7 +251,7 @@ const state = {
   tab: 'products',
   selected: new Set(),
   page: 0,
-  filters: { search: '', categories: [], brands: [], suppliers: [], channels: [], variants: [], stockBranches: [], stocks: [], stockMin: null, stockMax: null },
+  filters: { search: '', categories: [], brands: [], suppliers: [], channels: [], variants: [], stockBranches: [], stocks: [], senados: [], stockMin: null, stockMax: null },
   // Orden de la lista: 'newest' (más nuevos primero, por defecto) o 'name' (A → Z). Lo cambia
   // el botón "A-Z" y se recuerda entre sesiones.
   sort: (() => { try { return localStorage.getItem('inv_sort') === 'name' ? 'name' : 'newest'; } catch { return 'newest'; } })(),
@@ -277,7 +280,7 @@ export async function mount(el) {
       state.tab = 'products';
       state.page = 0;
       state.selected.clear();
-      state.filters = { search: term, categories: [], brands: [], suppliers: [], channels: [], variants: [], stockBranches: [], stocks: [], stockMin: null, stockMax: null };
+      state.filters = { search: term, categories: [], brands: [], suppliers: [], channels: [], variants: [], stockBranches: [], stocks: [], senados: [], stockMin: null, stockMax: null };
       history.replaceState(null, '', location.pathname + location.search + '#/inventory');
     }
   } catch { /* dirección rara: se abre el inventario normal */ }
@@ -397,6 +400,7 @@ async function renderProducts(container, forceReload = false) {
   // Stock de las sucursales elegidas en el filtro "Stock en" (ninguna marcada = Lomas + Banfield).
   const stockBranchIds = state.filters.stockBranches?.length ? state.filters.stockBranches : ['br_lomas', 'br_banfield'];
   const stockIn = (pid) => stockBranchIds.reduce((n, b) => n + (stockOf(pid, b).qty || 0), 0);
+  const senadoIn = (pid, bid) => Number(stockOf(pid, bid).senado_qty) || 0;
   const lomas = (branches || []).find(b => b.id === 'br_lomas');
   const banf  = (branches || []).find(b => b.id === 'br_banfield');
 
@@ -422,6 +426,8 @@ async function renderProducts(container, forceReload = false) {
       const want = new Set(f.variants);
       if (!(p.variants || []).some(v => variantKeys(v).some(k => want.has(k)))) return false;
     }
+    // Señado: productos con unidades apartadas por señas en alguna de las sucursales marcadas.
+    if (f.senados.length && !f.senados.some((b) => senadoIn(p.id, b) > 0)) return false;
     if (f.stocks.length || f.stockMin != null || f.stockMax != null) {
       const total = stockIn(p.id); // de las sucursales elegidas en "Stock en" (ninguna = las dos)
       if (f.stocks.length && !f.stocks.includes(total > 0 ? 'with' : 'zero')) return false; // con / sin stock
@@ -545,13 +551,14 @@ async function renderProducts(container, forceReload = false) {
       </div>
 
       <!-- Panel de filtros: se abre con "Filtrar". Queda abierto si hay filtros activos. -->
-      <div id="filter-panel" class="${(f.categories.length||f.brands.length||f.suppliers.length||f.variants.length||f.stockBranches.length||f.stocks.length||f.stockMin!=null||f.stockMax!=null||f.channels.length)?'':'hidden'} mt-3 pt-3 border-t border-[#fff1e6] flex flex-wrap gap-3 items-center">
+      <div id="filter-panel" class="${(f.categories.length||f.brands.length||f.suppliers.length||f.variants.length||f.stockBranches.length||f.stocks.length||f.senados.length||f.stockMin!=null||f.stockMax!=null||f.channels.length)?'':'hidden'} mt-3 pt-3 border-t border-[#fff1e6] flex flex-wrap gap-3 items-center">
         ${multiFilterHtml('categories', 'Categoría', f.categories.length)}
         ${multiFilterHtml('brands', 'Marca', f.brands.length)}
         ${multiFilterHtml('suppliers', 'Proveedor', f.suppliers.length)}
         ${multiFilterHtml('variants', 'Variante', f.variants.length)}
         ${multiFilterHtml('stockBranches', 'Stock en', f.stockBranches.length)}
         ${multiFilterHtml('stocks', 'Stock', f.stocks.length)}
+        ${multiFilterHtml('senados', 'Señado', f.senados.length)}
         <input id="f-stock-min" type="number" min="0" inputmode="numeric" class="ing-filter w-28" placeholder="Stock ≥" title="Mostrar productos con stock mayor o igual a esta cantidad (de las sucursales elegidas en «Stock en»)" value="${f.stockMin != null ? f.stockMin : ''}" />
         <input id="f-stock-max" type="number" min="0" inputmode="numeric" class="ing-filter w-28" placeholder="Stock ≤" title="Mostrar productos con stock menor o igual a esta cantidad (de las sucursales elegidas en «Stock en»)" value="${f.stockMax != null ? f.stockMax : ''}" />
         ${multiFilterHtml('channels', 'Publicado en', f.channels.length)}
@@ -641,6 +648,11 @@ async function renderProducts(container, forceReload = false) {
       { id: 'with', name: 'Con stock', count: scnt.get('with') || 0 },
       { id: 'zero', name: 'Sin stock (0)', count: scnt.get('zero') || 0 },
     ], selected: f.stocks, onChange: setF('stocks') });
+    const sncnt = countBy((p) => ['br_lomas', 'br_banfield'].filter((b) => senadoIn(p.id, b) > 0));
+    mountMultiFilter(container, 'senados', { options: [
+      { id: 'br_lomas', name: `Señado en ${lomas?.name || 'Lomas'}`, count: sncnt.get('br_lomas') || 0 },
+      { id: 'br_banfield', name: `Señado en ${banf?.name || 'Banfield'}`, count: sncnt.get('br_banfield') || 0 },
+    ], selected: f.senados, onChange: setF('senados') });
     const ccnt = countBy((p) => [p.linked_ml && 'ml', p.linked_tn && 'tn', p.linked_ml && p.linked_tn && 'both', !p.linked_ml && !p.linked_tn && 'none'].filter(Boolean));
     // Los marcados con el criterio viejo (solo ML / solo TN) se descartan.
     const chSel = (f.channels || []).filter((c) => ['ml', 'tn', 'both', 'none'].includes(c));
@@ -660,7 +672,7 @@ async function renderProducts(container, forceReload = false) {
     try { localStorage.setItem('inv_sort', state.sort); } catch { /* sin storage: no se recuerda */ }
     renderProducts(container);
   });
-  container.querySelector('#f-clear').addEventListener('click', () => { state.filters = { search: '', categories: [], brands: [], suppliers: [], channels: [], variants: [], stockBranches: [], stocks: [], stockMin: null, stockMax: null }; closeMultiFilters(); state.page = 0; renderProducts(container); });
+  container.querySelector('#f-clear').addEventListener('click', () => { state.filters = { search: '', categories: [], brands: [], suppliers: [], channels: [], variants: [], stockBranches: [], stocks: [], senados: [], stockMin: null, stockMax: null }; closeMultiFilters(); state.page = 0; renderProducts(container); });
 
   // Fotos de la página visible.
   if (state.visibleCols.has('photo')) {
@@ -764,9 +776,9 @@ async function renderProducts(container, forceReload = false) {
         const v = (p.variants || []).find(x => x.id === variantId);
         if (v) {
           v.stocks = v.stocks || {};
-          v.stocks[branchId] = { qty, reserved: v.stocks[branchId]?.reserved || 0 };
+          v.stocks[branchId] = { qty, reserved: v.stocks[branchId]?.reserved || 0, senado: v.stocks[branchId]?.senado || 0 };
           const row = inp.closest('tr');
-          const totalCell = row?.querySelector('td:nth-last-child(2)');
+          const totalCell = row?.querySelector('td:nth-last-child(3)');
           const qL = v.stocks?.br_lomas?.qty ?? 0, qB = v.stocks?.br_banfield?.qty ?? 0;
           if (totalCell) totalCell.textContent = String(qL + qB);
         }
